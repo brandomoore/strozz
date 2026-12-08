@@ -672,6 +672,10 @@ instead** action still allows local sign-in. Different Twitch accounts on the
 same Apple Account require an explicit choice; Strozz does not silently overwrite
 one with the other.
 
+Strozz requests Twitch live video as a guest. Signing in enables account features
+such as chat and Following, but does not apply Twitch Turbo to the video. To
+watch with Turbo, use the Twitch app or website while signed in.
+
 **Connect rewards** requires a separate Twitch approval for the same Twitch
 account. On iPhone/iPad it opens Twitch's prefilled approval link directly and
 keeps the connection process alive when you return from the browser. Once

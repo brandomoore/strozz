@@ -209,6 +209,9 @@ final class NativeCMAFTests: XCTestCase {
     XCTAssertEqual(
       NativeHLSOrigin.liveTargetDate(in: [0: source], active: 0),
       date.addingTimeInterval(24 - 0.4 - 3.5))
+    let resumedPrefetch = try await origin.renderForTesting(segments, hasPrefetch: true, target: 6)
+    XCTAssertTrue(resumedPrefetch.contains("PART-HOLD-BACK=3.5"),
+      "A change to upstream delivery must not change server control on playlist reload")
   }
 
   func testWholeSegmentCushionRetainsRoomForLongerPublications() {

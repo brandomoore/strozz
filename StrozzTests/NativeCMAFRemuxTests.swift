@@ -605,25 +605,34 @@ final class NativeCMAFRemuxTests: XCTestCase {
   }
 
   func testControlledOriginActuallyOwnsMappedCMAFAutoAndPreservesRewind() async throws {
+    actor Publication {
+      var crossed = false
+      func advance() { crossed = true }
+    }
+    let publication = Publication()
     let initialization = try initialization()
     let base = Date().addingTimeInterval(-40)
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     var manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+    var beforeSplice = ""
     var media: [String: Data] = [:]
     for sequence in 0...20 {
       if sequence == 8 { manifest += "#EXT-X-MAP:URI=\"rotated-init.mp4\"\n" }
       if sequence == 10 { manifest += "#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"period-init.mp4\"\n" }
-      let localSequence = sequence < 10 ? sequence : sequence - 10
-      media["\(sequence).m4s"] = segment(videoClock: UInt64(localSequence * 2 + 1) * 1_000_000,
-        audioClock: UInt64(localSequence * 2 + 1) * 48_000)
+      let seconds = sequence == 20 ? 60 : (sequence < 10 ? sequence : sequence - 10) * 2 + 11_470
+      media["\(sequence).m4s"] = segment(videoClock: UInt64(seconds) * 1_000_000,
+        audioClock: UInt64(seconds) * 48_000)
       if sequence < 20 {
+        if sequence == 19 { beforeSplice = manifest + "#EXT-X-TWITCH-PREFETCH:19.m4s\n" }
         manifest += "#EXT-X-PROGRAM-DATE-TIME:\(formatter.string(from: base.addingTimeInterval(Double(sequence * 2))))\n#EXTINF:2,\n\(sequence).m4s\n"
       }
     }
-    manifest += "#EXT-X-TWITCH-PREFETCH:20.m4s\n"
+    let adTag = "#EXT-X-DATERANGE:ID=\"break\",CLASS=\"twitch-stitched-ad\",START-DATE=\"\(formatter.string(from: base.addingTimeInterval(40)))\""
+    let afterSplice = Data((manifest + "#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"break-init.mp4\"\n"
+      + "\(adTag)\n#EXT-X-PROGRAM-DATE-TIME:\(formatter.string(from: base.addingTimeInterval(40)))\n#EXTINF:2,\n20.m4s\n").utf8)
     let mediaData = media
-    let playlist = Data(manifest.utf8)
+    let playlist = Data(beforeSplice.utf8)
     let master = Data("""
       #EXTM3U
       #EXT-X-STREAM-INF:BANDWIDTH=230000,RESOLUTION=64x64
@@ -637,8 +646,8 @@ final class NativeCMAFRemuxTests: XCTestCase {
         let data: Data
         switch url.lastPathComponent {
         case "master.m3u8": data = master
-        case "live.m3u8": data = playlist
-        case "init.mp4", "rotated-init.mp4", "period-init.mp4": data = initialization
+        case "live.m3u8": data = await publication.crossed ? afterSplice : playlist
+        case "init.mp4", "rotated-init.mp4", "period-init.mp4", "break-init.mp4": data = initialization
         default: data = try XCTUnwrap(mediaData[url.lastPathComponent])
         }
         return (data, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
@@ -648,12 +657,35 @@ final class NativeCMAFRemuxTests: XCTestCase {
       else { return XCTFail("Expected controlled master") }
     XCTAssertTrue(String(decoding: root, as: UTF8.self).contains("-controlled"))
     XCTAssertEqual(String(decoding: root, as: UTF8.self).components(separatedBy: "#EXT-X-STREAM-INF:").count, 2)
-    _ = try await origin.response(URL(string: "strozz-native-ll://fixture/media/0.m3u8")!)
+    let mediaURL = URL(string: "strozz-native-ll://fixture/media/0.m3u8")!
+    guard case .playlist(let before) = try await origin.response(URL(string: "\(mediaURL)?_HLS_msn=19&_HLS_part=0")!)
+    else { return XCTFail("Expected pre-splice playlist") }
+    let beforeText = String(decoding: before, as: UTF8.self)
+    XCTAssertTrue(beforeText.contains("PART-HOLD-BACK=1.5"))
+    XCTAssertTrue(beforeText.contains("/part/0/19/4.mp4\""))
+    let preloaded = await origin.media("/part/0/19/4.mp4")
+    await publication.advance()
+    guard case .playlist(let after) = try await origin.response(URL(string: "\(mediaURL)?_HLS_msn=20&_HLS_part=0")!)
+    else { return XCTFail("Expected post-splice playlist") }
+    let afterText = String(decoding: after, as: UTF8.self)
+    XCTAssertTrue(afterText.contains("PART-HOLD-BACK=1.5"))
+    let snapshot = await origin.snapshot()
+    XCTAssertEqual(snapshot.holdBack, 3.5, "The player can still target whole-segment latency")
+    let boundary = try XCTUnwrap(afterText.components(separatedBy: "#EXT-X-DISCONTINUITY\n").last)
+    XCTAssertTrue(boundary.hasPrefix("#EXT-X-MAP:"))
+    XCTAssertTrue(boundary.contains("/init/0/2.mp4\""))
+    XCTAssertTrue(boundary.contains(adTag))
+    XCTAssertTrue(boundary.contains("/part/0/20/0.mp4\",INDEPENDENT=YES"))
+    let oldPart = await origin.media("/part/0/19/4.mp4")
+    XCTAssertEqual(try XCTUnwrap(preloaded), oldPart)
     let oldBytes = await origin.media("/segment/0/9.mp4")
     let old = try XCTUnwrap(oldBytes)
     let moof = try NativeCMAF.boxes(old).first { $0.type == "moof" }
     let video = try NativeCMAF.videoTrack(initialization)
-    XCTAssertEqual(try NativeCMAF.fragmentTiming(XCTUnwrap(moof).payload, track: video).decodeTime, 100_019_000_000)
+    XCTAssertEqual(try NativeCMAF.fragmentTiming(XCTUnwrap(moof).payload, track: video).decodeTime, 111_488_000_000)
+    let firstNewPart = await origin.media("/part/0/20/0.mp4")
+    let newMoof = try XCTUnwrap(NativeCMAF.boxes(XCTUnwrap(firstNewPart)).first { $0.type == "moof" }).payload
+    XCTAssertEqual(try NativeCMAF.fragmentTiming(newMoof, track: video).decodeTime, 100_060_000_000)
     let initialMap = await origin.media("/init/0/0.mp4")
     let currentMap = await origin.media("/init/0/1.mp4")
     XCTAssertNotNil(initialMap)

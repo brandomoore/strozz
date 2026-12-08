@@ -154,6 +154,7 @@ actor NativeControlledHLSOrigin {
   private var cachedBytes = 0
   private var completedDuration = 0.0
   private var cachedPlaylist: Data?
+  private var advertisedPartHoldBack: Double?
   private let playlistDateFormatter: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -704,7 +705,6 @@ actor NativeControlledHLSOrigin {
             counters: ["rendition": variant.id, "height": chosen.variant.height]))
         }
         let duration = current.entries.compactMap(\.duration).max() ?? Double(current.targetDuration)
-        if hasPrefetch != current.hasPrefetch || publicationDuration != duration { cachedPlaylist = nil }
         hasPrefetch = current.hasPrefetch
         publicationDuration = duration
         let entries = dated(current.entries)
@@ -1219,12 +1219,14 @@ actor NativeControlledHLSOrigin {
 
   private func playlist(_ values: [Segment]) throws -> Data {
     guard let first = values.first, let last = values.last, let mediaBase else { throw NativeHLSError.unavailable }
+    // AVPlayer rejects a change to PART-HOLD-BACK, even across a discontinuity.
+    let partHoldBack = advertisedPartHoldBack ?? holdBack
     var lines = ["#EXTM3U", "#EXT-X-VERSION:9",
       "#EXT-X-TARGETDURATION:\(target)", "#EXT-X-MEDIA-SEQUENCE:\(first.sequence)",
       "#EXT-X-DISCONTINUITY-SEQUENCE:\(first.entry.discontinuity)",
       "#EXT-X-MAP:URI=\"\(mediaBase.absoluteString)/init/0/\(first.entry.discontinuity).mp4\"",
       "#EXT-X-PART-INF:PART-TARGET=0.45",
-      "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=\(holdBack)"]
+      "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=\(partHoldBack)"]
     var remaining = values.reduce(0) { $0 + $1.duration }
     var period = first.entry.discontinuity
     for segment in values {
@@ -1253,6 +1255,7 @@ actor NativeControlledHLSOrigin {
     else {
       lines.append("#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"\(mediaBase.absoluteString)/part/0/\(last.sequence)/\(last.parts.count).mp4\"")
     }
+    advertisedPartHoldBack = partHoldBack
     return Data((lines.joined(separator: "\n") + "\n").utf8)
   }
 

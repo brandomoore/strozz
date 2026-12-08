@@ -201,6 +201,7 @@ actor NativeHLSOrigin {
   private var master: String?
   private var preparationTask: Task<Void, Error>?
   private(set) var advertisedTargetDuration: Int?
+  private var advertisedPartHoldBack: Double?
   private var sources: [Int: Rendition] = [:]
   private var lastActive = 0
   private var stopped = false
@@ -793,7 +794,8 @@ actor NativeHLSOrigin {
     guard let source = sources[index] else { throw NativeHLSError.unavailable }
     let published = source.publishedSegments
     guard let first = published.first, let last = published.last else { throw NativeHLSError.unavailable }
-    let holdBack = source.liveHoldBack
+    // All renditions and reloads of this asset must advertise the same value.
+    let holdBack = advertisedPartHoldBack ?? source.liveHoldBack
     let target = advertisedTargetDuration ?? source.target
     var lines = ["#EXTM3U", "#EXT-X-VERSION:9",
       "#EXT-X-TARGETDURATION:\(target)", "#EXT-X-MEDIA-SEQUENCE:\(first.sequence)",
@@ -856,6 +858,7 @@ actor NativeHLSOrigin {
         lines.append("#EXT-X-RENDITION-REPORT:URI=\"\(otherID).m3u8\",LAST-MSN=\(sequence),LAST-PART=0")
       }
     }
+    advertisedPartHoldBack = holdBack
     return Data((lines.joined(separator: "\n") + "\n").utf8)
   }
 

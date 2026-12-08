@@ -930,16 +930,18 @@ final class NativeTransportRemuxTests: XCTestCase {
     _ = try await origin.response(URL(string: "strozz-native-ll://fixture/root.m3u8")!)
     let url = URL(string: "strozz-native-ll://fixture/media/0.m3u8")!
     var ended = ""
+    var firstServerControl: Substring?
     let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     repeat {
       guard case .playlist(let data) = try await origin.response(url) else { return XCTFail("Expected playlist") }
       ended = String(decoding: data, as: UTF8.self)
+      let control = try XCTUnwrap(ended.split(separator: "\n").first { $0.hasPrefix("#EXT-X-SERVER-CONTROL:") })
+      if let firstServerControl { XCTAssertEqual(control, firstServerControl) }
+      else { firstServerControl = control }
       if ended.contains("#EXT-X-ENDLIST") { break }
       try await Task.sleep(for: .milliseconds(10))
     } while ContinuousClock.now < deadline
     XCTAssertTrue(ended.contains("#EXT-X-ENDLIST"), "Completion must invalidate an earlier live response")
-    XCTAssertTrue(ended.contains("PART-HOLD-BACK=3.5"),
-      "Losing prefetch changes the existing cadence policy and must invalidate cached server control")
     XCTAssertTrue(ended.contains("/segment/0/50.mp4"))
     XCTAssertFalse(ended.contains("/segment/0/19.mp4"), "The bounded history must evict expired metadata")
     XCTAssertTrue(ended.contains("/segment/0/35.mp4"), "Keep the complete requested rewind duration")

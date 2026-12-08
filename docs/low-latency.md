@@ -290,12 +290,15 @@ iOS SDK. Provider availability and stream formats can change.
 - **Keep normal latency policy.** Incremental-prefetch sources target 1.5-second
   hold-back and a three-second preferred forward buffer. Completed-only sources
   use cadence-aware timing; do not force the incremental constants onto them.
+  Keep the first advertised `PART-HOLD-BACK` for every rendition and reload of
+  the same asset. AVPlayer rejects a midstream change, even at a discontinuity.
+  The internal live target and preferred buffer can still follow the upstream cadence.
   Initial live alignment is separate from steady playback. Healthy drift uses
   bounded, held rate correction, not repeated seeks or item replacements.
   Missing/inconsistent date samples must not invent latency or trigger catch-up.
 - **Keep publication caching coherent.** Controlled playback retains one encoded
   playlist per unchanged publication and constant-time byte/completed-duration
-  totals. Parts, completion, eviction, end-of-stream and hold-back changes
+  totals. Parts, completion, eviction and end-of-stream
   invalidate it; blocked reloads still wait for the requested part. Cache PDT
   text per segment and reuse actor-confined/per-parse date formatters without
   changing timestamp precision, rewind retention or withheld-part semantics.
