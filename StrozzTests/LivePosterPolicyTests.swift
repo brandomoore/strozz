@@ -3,6 +3,13 @@ import XCTest
 @testable import Strozz
 
 final class LivePosterPolicyTests: XCTestCase {
+  func testKickThumbnailKeepsProviderQueryAtEveryCardSize() throws {
+    let source = try XCTUnwrap(URL(string: "https://web.kick.com/api/v1/channels/123/thumbnail.jpeg?height=720"))
+    for width: CGFloat in [240, 640] {
+      XCTAssertEqual(LiveThumbnailPolicy.freshURL(from: source, renderedWidth: width, scale: 2, token: "new"), source)
+    }
+  }
+
   func testLivePosterGetsDistinctURLForEachLoad() {
     let source = URL(
       string: "https://static-cdn.jtvnw.net/previews-ttv/live_user_example-640x360.jpg"

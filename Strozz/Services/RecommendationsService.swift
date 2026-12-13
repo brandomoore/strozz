@@ -7,15 +7,11 @@ import Observation
 @Observable
 final class RecommendationsService {
     private var storedChannels: [FollowedChannel] = []
-    private var storedCategories: [TwitchCategory] = []
     private(set) var channels: [FollowedChannel] {
         get { StreamPlatformPreferences.shared.selection.filter(storedChannels) }
         set { storedChannels = newValue }
     }
-    private(set) var categories: [TwitchCategory] {
-        get { storedCategories.filter { StreamPlatformPreferences.shared.selection.includes($0.platform) } }
-        set { storedCategories = newValue }
-    }
+    var categories: [TwitchCategory] { browse.categories }
     private(set) var isLoading = false
     private var requestSelection = StreamPlatforms.both
     private var storedErrorMessage: String?
@@ -39,7 +35,7 @@ final class RecommendationsService {
         let request = UUID()
         refreshID = request
         let currentLanguage = StreamLanguagePreference.current()
-        if language != currentLanguage { channels = []; categories = [] }
+        if language != currentLanguage { channels = [] }
         language = currentLanguage
         isLoading = true
         errorMessage = nil
@@ -56,7 +52,6 @@ final class RecommendationsService {
         guard !Task.isCancelled, refreshID == request,
               StreamPlatformPreferences.shared.selection == selection else { return }
         channels = KickUnifiedFeed.sortedByViewers(browse.categoryStreams)
-        categories = browse.categories
         let failures = [browse.streamsErrorMessage, browse.categoryErrorMessage].compactMap { $0 }
         errorMessage = failures.isEmpty ? nil : Array(Set(failures)).sorted().joined(separator: "\n")
         prewarmStaticArtwork(channels: channels, categories: categories)

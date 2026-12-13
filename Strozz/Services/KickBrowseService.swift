@@ -134,9 +134,8 @@ enum KickBrowseService {
       func enqueue(_ name: String) {
         group.addTask {
           do {
-            let matches = try await searchCategories(name, load: load)
-              .filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-            guard matches.count == 1, let category = matches.first else { return [] }
+            let resolver = StreamCategoryService(loadData: load)
+            guard let category = try await resolver.find(name: name, platform: .kick) else { return [] }
             return try await page(categoryID: category.sourceID, load: load).channels
           } catch {
             if !Task.isCancelled {

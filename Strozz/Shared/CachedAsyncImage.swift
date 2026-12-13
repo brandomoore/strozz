@@ -67,19 +67,8 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
   }
 }
 
-/// Centralized policy for **live** stream preview thumbnails. Each presentation
-/// gets a new URL rather than reusing an old cached preview, and cards MAY
-/// request a smaller size.
-///
-/// `LiveThumbnail` is the render-time path for stream cards and the channel
-/// page. Unlike `CachedAsyncImage`, it routes through plain `AsyncImage` (no
-/// SDWebImage disk/memory cache) and rewrites every URL so it:
-///   1. carries a per-presentation cache-busting token (so even `URLSession`'s
-///      own `URLCache` can't hand back a stale frame), and
-///   2. requests the Twitch preview at the size bucket that fits the card it's
-///      rendered into, instead of always pulling the full 640x360.
-/// The player loading poster uses the same fresh URL policy with SDWebImage's
-/// existing renderer to avoid changing the player view tree.
+/// Live cards request a fresh preview on presentation. Twitch supports sizing
+/// and cache-busting in the URL; Kick controls freshness with HTTP cache headers.
 enum LiveThumbnailPolicy {
   /// Twitch live-preview size buckets (`{width}x{height}`), smallest first.
   static let sizeBuckets: [(width: Int, height: Int)] = [
@@ -93,9 +82,11 @@ enum LiveThumbnailPolicy {
     return sizeBuckets.first { CGFloat($0.width) >= neededPixels } ?? sizeBuckets[sizeBuckets.count - 1]
   }
 
-  /// Produce a guaranteed-fresh, card-sized URL from a live preview URL.
   static func freshURL(from url: URL?, renderedWidth: CGFloat, scale: CGFloat, token: String) -> URL? {
     guard let url else { return nil }
+    // Kick's thumbnail endpoint rejects extra query items with HTTP 400 and
+    // supplies its own short cache lifetime.
+    if url.host == "web.kick.com" { return url }
     let bucket = bucket(forRenderedWidth: renderedWidth, scale: scale)
     let sized = resizingTwitchPreview(url, to: bucket)
     return appendingCacheBust(sized, token: token)
@@ -134,12 +125,7 @@ enum LiveThumbnailPolicy {
   }
 }
 
-/// Drop-in, **non-caching** image view for live stream preview thumbnails. Mirrors
-/// the `CachedAsyncImage` API but enforces `LiveThumbnailPolicy`: it measures the
-/// card it's rendered into, requests the matching Twitch size bucket, and appends
-/// a fresh cache-busting token on every presentation so the preview is always the
-/// current moment of the stream. Static art (avatars, box art, VOD/clip
-/// thumbnails, banners) must keep using `CachedAsyncImage`.
+/// Live previews bypass the static artwork cache used by `CachedAsyncImage`.
 struct LiveThumbnail<Content: View, Placeholder: View>: View {
   private let url: URL?
   private let content: (Image) -> Content
@@ -161,20 +147,19 @@ struct LiveThumbnail<Content: View, Placeholder: View>: View {
 
   var body: some View {
     GeometryReader { geo in
+      let revision = cacheBustToken + (returnRefresh?.thumbnailRevision.uuidString ?? "")
       AsyncImage(
         url: LiveThumbnailPolicy.freshURL(
-          from: url, renderedWidth: geo.size.width, scale: displayScale,
-          token: cacheBustToken + (returnRefresh?.thumbnailRevision.uuidString ?? ""))
+          from: url, renderedWidth: geo.size.width, scale: displayScale, token: revision)
       ) { image in
         content(image)
       } placeholder: {
         placeholder()
       }
+      .id(revision)
       .frame(width: geo.size.width, height: geo.size.height)
       .clipped()
     }
-    // Re-bust on every appearance so a recycled/re-shown card refetches fresh
-    // rather than reusing the token (and therefore the URL) from last time.
     .onAppear { cacheBustToken = UUID().uuidString }
   }
 }

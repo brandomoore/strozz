@@ -94,7 +94,7 @@ The feature list below describes the Apple TV app. See
   Strozz cannot play them. Channels return when their broadcasts are unencrypted;
   your follows are never changed.
   Press and hold a stream card, then choose **Go to [game name]** to browse
-  that category on the stream's platform. Available for Twitch and Kick on
+  that category across your enabled platforms. Available for Twitch and Kick on
   Apple TV, iPhone, and iPad when the card has a category.
 - **Streaming together.** Live Twitch channel pages on Apple TV, iPhone, and
   iPad list confirmed Stream Together participants, such as "Burn + willneff."
@@ -138,10 +138,9 @@ Twitch and Kick; the platform filter also applies to **Categories** and mobile
 Browse search. The stream-language preference applies to both directories.
 **Load more** appends the next Kick page without moving existing cards. Twitch's
 anonymous directory supplies one ranked page rather than cursor pagination.
-Category cards identify their platform; Kick's paginated catalogue supplies real
-category posters and viewer totals. Opening a Kick category requests that
-category's live streams. Mobile Home's category filters combine matching
-categories across platforms without duplicate filter labels. Directory access needs no
+Home, Browse, and Search show matching Twitch and Kick games as one category.
+Open it to see streams from both platforms, or use Browse's platform filter to
+see just one. Separate editions stay separate. Directory access needs no
 extra sign-in, but uses Kick's undocumented website API and can be affected by
 provider changes. One platform's failure leaves the other available with an error.
 

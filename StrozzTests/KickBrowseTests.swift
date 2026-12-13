@@ -197,19 +197,46 @@ final class KickBrowseTests: XCTestCase {
       return Self.response(request, data: body)
     }
     let category = TwitchCategory(id: "15", name: "Chatting", boxArtURL: nil, viewerCount: nil, platform: .kick)
-    await service.loadStreams(for: category)
+    await service.loadStreams(for: category, filter: .kick)
     XCTAssertEqual(service.categoryStreams.count, 2)
   }
 
-  func testSameNumericCategoryIDsStayDistinctAcrossPlatforms() async {
-    let kick = Data(#"{"current_page":1,"data":[{"id":15,"name":"Chatting","viewers":100,"banner":{"url":"https://files.kick.com/poster.webp"}}],"next_page_url":null}"#.utf8)
-    let twitch = Data(#"{"data":{"games":{"edges":[{"node":{"id":"15","name":"Chatting","viewersCount":200}}]}}}"#.utf8)
+  func testCatalogueMergesByTitleNotNumericIDAndOpensBothNativeDirectories() async throws {
+    let preferences = StreamPlatformPreferences.shared
+    let previous = preferences.selection
+    defer { preferences.selection = previous }
+    preferences.selection = .both
+    let kick = Data(#"{"current_page":1,"data":[{"id":15,"name":"Grand Theft Auto V (GTA)"},{"id":42,"name":"Grand Theft Auto VI (GTA)","viewers":100}],"next_page_url":null}"#.utf8)
+    let twitch = Data(#"{"data":{"games":{"edges":[{"node":{"id":"15","name":"Grand Theft Auto VI","viewersCount":200}}]}}}"#.utf8)
+    let kickStreams = directory(slugs: ["exclusive"], cursor: nil)
     let service = BrowseService { request in
-      Self.response(request, data: request.url?.host == "kick.com" ? kick : twitch)
+      if request.url?.host == "web.kick.com" {
+        XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
+          .first { $0.name == "category_id" }?.value, "42")
+        return Self.response(request, data: kickStreams)
+      }
+      if request.url?.host == "kick.com" {
+        XCTAssertEqual(request.url?.path, "/api/v1/subcategories")
+        return Self.response(request, data: kick)
+      }
+      if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("TopGames") {
+        return Self.response(request, data: twitch)
+      }
+      let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
+      let variables = try XCTUnwrap(payload["variables"] as? [String: Any])
+      XCTAssertEqual(variables["id"] as? String, "15")
+      return Self.response(request, data: Data(#"{"data":{"game":{"streams":{"edges":[{"node":{"id":"stream","broadcaster":{"login":"other"}}}]}}}}"#.utf8))
     }
     await service.loadCategories(filter: .all)
     XCTAssertEqual(service.categories.map(\.id), ["15", "kick:15"])
-    XCTAssertEqual(service.categories.map(\.platform), [.twitch, .kick])
+    let combined = try XCTUnwrap(service.categories.first)
+    XCTAssertEqual(combined.viewerCount, 300)
+    await service.loadStreams(for: combined, filter: .all)
+    XCTAssertEqual(service.categoryStreams.map(\.channelKey), ["other", "kick:exclusive"])
+    XCTAssertNil(service.streamsErrorMessage)
+    preferences.selection = .kick
+    XCTAssertEqual(service.categories.map(\.id), ["kick:15", "kick:42"])
+    XCTAssertEqual(service.categories.last?.viewerCount, 100)
   }
 
   func testSupersededKickResponseCannotOverwriteTwitchFilter() async {
@@ -541,7 +568,7 @@ final class KickBrowseTests: XCTestCase {
       return Self.response(request, data: Data(#"{"data":{"game":{"streams":{"edges":[]}}}}"#.utf8))
     }
     let category = TwitchCategory(id: "509658", name: "Chatting", boxArtURL: nil, viewerCount: nil)
-    await service.loadStreams(for: category, mixCategoryPlatforms: true)
+    await service.loadStreams(for: category, filter: .all)
     await service.loadMoreStreams()
     XCTAssertEqual(service.categoryStreams.map(\.channelKey), ["kick:one", "kick:two"])
     XCTAssertNil(service.streamsErrorMessage)

@@ -67,6 +67,8 @@ Playback has no hidden browser, challenge bypass, or additional player SDK.
 Public discovery uses `/api/v1/channels/{slug}` for live artwork because the v2
 document may return `thumbnail: null`. Playback and previews still resolve their
 signed media through v2; artwork lookup does not sit on the playback path.
+Live cards use Kick's published `web.kick.com` thumbnail URL unchanged. Its
+image endpoint rejects extra query parameters and supplies a short cache lifetime.
 
 Discovery shares the existing Following, recommendation, search and multiview
 surfaces. `KickFollowingStore` owns a complete real-account follow snapshot;

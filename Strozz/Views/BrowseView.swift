@@ -31,7 +31,7 @@ struct BrowseView: View {
         CategoryStreamsView(
           category: category,
           selectedChannel: $selectedChannel,
-          channelPageTarget: $channelPageTarget
+          channelPageTarget: $channelPageTarget, platformFilter: $platformFilter
         )
       }
       .task(id: "\(path.isEmpty):\(showsCategories):\(platformFilter.rawValue):\(language)") {
@@ -72,6 +72,7 @@ struct BrowseCategoriesView: View {
   ]
 
   var body: some View {
+    let categories = service.categories
     GeometryReader { viewport in
       ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: 24) {
@@ -103,17 +104,17 @@ struct BrowseCategoriesView: View {
               .foregroundStyle(.orange)
           }
 
-          if !isLoading, service.categories.isEmpty, service.categoryErrorMessage == nil {
+          if !isLoading, categories.isEmpty, service.categoryErrorMessage == nil {
             Text("No live categories found right now.").foregroundStyle(.secondary)
           }
           LazyVGrid(columns: columns, spacing: 28) {
-            if service.categories.isEmpty && isLoading {
+            if categories.isEmpty && isLoading {
               ForEach(LoadingSkeleton.categories) { category in
                 CategoryCardView(category: category, isFocused: false)
                   .modifier(LoadingSkeletonStyle())
               }
             }
-            ForEach(service.categories) { category in
+            ForEach(categories) { category in
               let isFocused = focusedID == category.id
               CategoryCardView(
                 category: category,
@@ -125,7 +126,7 @@ struct BrowseCategoriesView: View {
               .focusable(true)
               .focused($focusedID, equals: category.id)
               .prefersDefaultFocus(
-                category.id == service.categories.first?.id,
+                category.id == categories.first?.id,
                 in: browseFocusNamespace
               )
               .focusEffectDisabled()
@@ -195,7 +196,7 @@ struct CategoryStreamsView: View {
     selectedChannel: Binding<FollowedChannel?>,
     channelPageTarget: Binding<ChannelPageTarget?>,
     service: BrowseService = BrowseService(),
-    platformFilter: Binding<BrowsePlatformFilter> = .constant(.twitch),
+    platformFilter: Binding<BrowsePlatformFilter> = .constant(.all),
     onShowCategories: (() -> Void)? = nil
   ) {
     self.category = category
@@ -330,7 +331,7 @@ struct CategoryStreamsView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .navigationBarHidden(true)
     .toolbar(category == nil ? .visible : .hidden, for: .tabBar)
-    .task(id: "\(category?.id ?? "directory"):\(platformFilter.rawValue):\(language)") {
+    .task(id: "\(category?.id ?? "directory"):\(StreamPlatformPreferences.shared.selection.resolve(platformFilter).rawValue):\(language)") {
       hasLoaded = false
       await service.loadStreams(for: category, filter: platformFilter)
       if !Task.isCancelled { hasLoaded = true }

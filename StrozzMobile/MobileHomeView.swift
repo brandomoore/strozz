@@ -9,7 +9,7 @@ enum MobileHomeFeed: Hashable {
     guard authenticated, !isDemo else { return [] }
     return channels.filter { channel in
       channel.isLive && (category.map {
-        channel.gameName.localizedCaseInsensitiveCompare($0.name) == .orderedSame
+        $0.matches(channel.gameName)
       } ?? true)
     }
   }
@@ -17,7 +17,7 @@ enum MobileHomeFeed: Hashable {
   static func directory(_ channels: [FollowedChannel], authenticated: Bool, category: TwitchCategory?) -> [FollowedChannel] {
     guard authenticated else { return [] }
     return channels.filter { channel in
-      category.map { channel.gameName.localizedCaseInsensitiveCompare($0.name) == .orderedSame } ?? true
+      category.map { $0.matches(channel.gameName) } ?? true
     }
   }
 
@@ -33,7 +33,7 @@ enum MobileHomeFeed: Hashable {
       }
     let discovery = recommendations.filter { $0.isLive && seen.insert($0.channelKey).inserted }
     return (familiar + discovery).filter { channel in
-      category.map { channel.gameName.localizedCaseInsensitiveCompare($0.name) == .orderedSame } ?? true
+      category.map { $0.matches(channel.gameName) } ?? true
     }
   }
 }
@@ -119,7 +119,7 @@ struct MobileHomeView: View {
   }
   private var visibleFollows: [FollowedChannel] {
     allLiveFollows.filter { channel in category.map {
-        channel.gameName.localizedCaseInsensitiveCompare($0.name) == .orderedSame
+        $0.matches(channel.gameName)
       } ?? true }
   }
   private var shortcutsLoading: Bool {
@@ -132,7 +132,7 @@ struct MobileHomeView: View {
     let merged = kick.mergedRecommendations(base, includeNew: false)
     return (personalFeed ? merged : KickUnifiedFeed.sortedByViewers(merged))
       .filter { channel in
-      category.map { channel.gameName.localizedCaseInsensitiveCompare($0.name) == .orderedSame } ?? true
+      category.map { $0.matches(channel.gameName) } ?? true
     }
   }
 
@@ -311,7 +311,7 @@ struct MobileHomeView: View {
     }
     .task(id: liveCategoryID) {
       if feed == .live, !personalFeed, let category {
-        await categoryStreams.loadStreams(for: category, mixCategoryPlatforms: true)
+        await categoryStreams.loadStreams(for: category, filter: .all)
       }
     }
     .task(id: "\(auth.userID ?? "")-\(feed == .following)-\(StreamPlatformPreferences.shared.selection.rawValue)") {
@@ -340,7 +340,7 @@ struct MobileHomeView: View {
       await recommendations.refresh()
       await refreshPersonalized()
     }
-    else if let category { await categoryStreams.loadStreams(for: category, mixCategoryPlatforms: true) }
+    else if let category { await categoryStreams.loadStreams(for: category, filter: .all) }
     else { await recommendations.refresh() }
   }
 
@@ -429,21 +429,16 @@ struct MobileHomeFilters: View {
   @Binding var selection: TwitchCategory?
 
   var body: some View {
-    let uniqueCategories = categories.reduce(into: [TwitchCategory]()) { result, category in
-      if !result.contains(where: { $0.name.caseInsensitiveCompare(category.name) == .orderedSame }) {
-        result.append(category)
-      }
-    }
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
         Button("All") { selection = nil }
           .tint(selection == nil ? .accentColor : .secondary)
           .accessibilityAddTraits(selection == nil ? .isSelected : [])
           .accessibilityIdentifier("home-filter-all")
-        ForEach(uniqueCategories) { category in
+        ForEach(categories) { category in
           Button(category.name) { selection = category }
-            .tint(selection?.name.caseInsensitiveCompare(category.name) == .orderedSame ? .accentColor : .secondary)
-            .accessibilityAddTraits(selection?.name.caseInsensitiveCompare(category.name) == .orderedSame ? .isSelected : [])
+            .tint(selection?.id == category.id ? .accentColor : .secondary)
+            .accessibilityAddTraits(selection?.id == category.id ? .isSelected : [])
             .accessibilityIdentifier("home-filter-\(category.id)")
         }
       }

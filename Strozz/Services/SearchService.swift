@@ -10,9 +10,8 @@ final class SearchService {
         get { StreamPlatformPreferences.shared.selection.filter(storedChannels) }
         set { storedChannels = newValue }
     }
-    private(set) var categoryResults: [TwitchCategory] {
-        get { storedCategories.filter { StreamPlatformPreferences.shared.selection.includes($0.platform) } }
-        set { storedCategories = newValue }
+    var categoryResults: [TwitchCategory] {
+        TwitchCategory.visible(storedCategories, for: StreamPlatformPreferences.shared.selection)
     }
     private(set) var isSearching = false
     private var storedErrorMessage: String?
@@ -45,7 +44,7 @@ final class SearchService {
         requestID = UUID()
         query = ""
         channelResults = []
-        categoryResults = []
+        storedCategories = []
         errorMessage = nil
         isSearching = false
     }
@@ -64,13 +63,13 @@ final class SearchService {
             if !filter.includes(.kick) { channel.kick = nil }
             return channel
         }
-        categoryResults = categoryResults.filter { filter.includes($0.platform) }
+        storedCategories.removeAll { !filter.includes($0.platform) }
         let previousKickChannels = channelResults.filter { $0.platform == .kick }
-        let previousKickCategories = categoryResults.filter { $0.platform == .kick }
+        let previousKickCategories = storedCategories.filter { $0.platform == .kick }
 
         guard !trimmed.isEmpty else {
             channelResults = []
-            categoryResults = []
+            storedCategories = []
             errorMessage = nil
             isSearching = false
             return
@@ -90,14 +89,14 @@ final class SearchService {
             guard !Task.isCancelled, requestID == currentRequestID, query == trimmed,
                   StreamPlatformPreferences.shared.selection == selection else { return }
             channelResults = results.channels + (preservingResultsOnFailure ? previousKickChannels : [])
-            categoryResults = results.categories + (preservingResultsOnFailure ? previousKickCategories : [])
+            storedCategories = results.categories + (preservingResultsOnFailure ? previousKickCategories : [])
             prewarmStaticArtwork(channels: results.channels, categories: results.categories)
         } catch {
             guard !Task.isCancelled, requestID == currentRequestID, query == trimmed,
                   StreamPlatformPreferences.shared.selection == selection else { return }
             if !preservingResultsOnFailure {
                 channelResults = []
-                categoryResults = []
+                storedCategories = []
             }
             errorMessage = "Could not search right now."
         }
@@ -107,9 +106,9 @@ final class SearchService {
         switch kickResult {
         case .success(let result):
             channelResults.removeAll { $0.platform == .kick }
-            categoryResults.removeAll { $0.platform == .kick }
+            storedCategories.removeAll { $0.platform == .kick }
             channelResults.append(contentsOf: result.channels)
-            categoryResults.append(contentsOf: result.categories)
+            storedCategories.append(contentsOf: result.categories)
             if let warning = result.warning {
                 errorMessage = [errorMessage, warning].compactMap { $0 }.joined(separator: "\n")
             }

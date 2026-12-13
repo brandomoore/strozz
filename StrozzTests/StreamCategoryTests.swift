@@ -92,6 +92,35 @@ final class StreamCategoryTests: XCTestCase {
       let service = StreamCategoryService {
         Self.response($0, #"{"channels":[],"categories":\#(categories)}"#)
       }
+
+      func testKickTitleFindsTwitchIDWithoutSendingKickIDOrAlias() async throws {
+        let service = StreamCategoryService { request in
+          let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+          XCTAssertEqual((body["variables"] as? [String: String])?["name"], "Grand Theft Auto VI")
+          return Self.response(request, #"{"data":{"game":{"id":"gta6","name":"Grand Theft Auto VI"}}}"#)
+        }
+        let counterpart = try await service.find(name: "Grand Theft Auto VI (GTA)", platform: .twitch)
+        XCTAssertEqual(counterpart?.sourceID, "gta6")
+      }
+
+      @MainActor
+      func testCategorySearchJoinsOcarinaButKeepsThe3DEditionSeparate() async {
+        let preferences = StreamPlatformPreferences.shared
+        let previous = preferences.selection
+        defer { preferences.selection = previous }
+        preferences.selection = .both
+        let name = "The Legend of Zelda: Ocarina of Time"
+        let kick = [name + " 3D", name].enumerated().map {
+          TwitchCategory(id: String($0.offset), name: $0.element, boxArtURL: nil, viewerCount: nil, platform: .kick)
+        }
+        let service = SearchService(loadData: { request in
+          Self.response(request, #"{"data":{"searchFor":{"games":{"edges":[{"item":{"id":"zelda","name":"The Legend of Zelda: Ocarina of Time"}}]}}}}"#)
+        }, loadKickSearch: { _ in .init(channels: [], categories: kick) })
+        await service.search(name)
+        let categories = service.categoryResults
+        XCTAssertEqual(categories.map(\.name), [name, name + " 3D"])
+        XCTAssertEqual(categories.first?.pairedKickID, "1")
+      }
       do {
         _ = try await service.resolve(XCTUnwrap(target("Just Chatting", platform: .kick)))
         XCTFail("Must not navigate to an ambiguous or unrelated category")

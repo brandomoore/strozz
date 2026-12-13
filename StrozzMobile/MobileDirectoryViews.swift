@@ -37,7 +37,7 @@ struct MobileBrowseView: View {
             if let error = service.categoryErrorMessage {
               MobileStatusView(message: error) { Task { await refreshBrowse() } }
             }
-            MobileCategoryGrid(categories: service.categories, onSelect: onSelect,
+            MobileCategoryGrid(categories: service.categories, onSelect: onSelect, platformFilter: platformFilter,
                                isLoading: service.isLoadingCategories || !hasLoadedCategories)
             if let error = service.moreCategoriesErrorMessage {
               Text(error).font(.footnote).foregroundStyle(.secondary)
@@ -134,7 +134,7 @@ struct MobileSearchResults: View {
       }
       ForEach(service.categoryResults) { category in
         NavigationLink {
-          MobileCategoryStreamsView(category: category, onSelect: onSelect)
+          MobileCategoryStreamsView(category: category, onSelect: onSelect, platformFilter: service.platformFilter)
         } label: {
           MobileCategorySearchRow(category: category)
         }
@@ -194,7 +194,7 @@ struct MobileCategorySearchRow: View {
       .frame(width: 40, height: 54).clipShape(RoundedRectangle(cornerRadius: 3))
       VStack(alignment: .leading, spacing: 3) {
         Text(category.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-        Text(category.platform == .kick ? "Kick" : "Twitch").font(.caption2).foregroundStyle(.secondary)
+        Text(category.platformLabel).font(.caption2).foregroundStyle(.secondary)
         if let count = category.viewerCount {
           Text("Category · \(count.formatted(.number.notation(.compactName))) viewers")
             .font(.caption).foregroundStyle(.secondary)
@@ -212,6 +212,7 @@ struct MobileCategorySearchRow: View {
 struct MobileCategoryStreamsView: View {
   let category: TwitchCategory
   let onSelect: (FollowedChannel) -> Void
+  var platformFilter: BrowsePlatformFilter = .all
   @State private var service = BrowseService()
   @State private var hasLoaded = false
   @AppStorage(StreamLanguagePreference.storageKey) private var language = StreamLanguagePreference.deviceDefault()
@@ -221,7 +222,7 @@ struct MobileCategoryStreamsView: View {
     ScrollView {
       VStack(spacing: 20) {
         if let error = service.streamsErrorMessage {
-          MobileStatusView(message: error) { Task { await service.loadStreams(for: category) } }
+          MobileStatusView(message: error) { Task { await service.loadStreams(for: category, filter: platformFilter) } }
         }
         MobileChannelGrid(channels: service.categoryStreams, onSelect: onSelect,
                           isLoading: service.isLoadingStreams || !hasLoaded)
@@ -233,11 +234,11 @@ struct MobileCategoryStreamsView: View {
       .padding()
     }
     .navigationTitle(category.name)
-    .task(id: "\(language):\(returnRefresh?.thumbnailRevision.uuidString ?? "")") {
-      await service.loadStreams(for: category)
+    .task(id: "\(language):\(StreamPlatformPreferences.shared.selection.resolve(platformFilter).rawValue):\(returnRefresh?.thumbnailRevision.uuidString ?? "")") {
+      await service.loadStreams(for: category, filter: platformFilter)
       if !Task.isCancelled { hasLoaded = true }
     }
-    .refreshable { await service.loadStreams(for: category) }
+    .refreshable { await service.loadStreams(for: category, filter: platformFilter) }
   }
 }
 
@@ -260,6 +261,7 @@ private struct MobileBrowseMore: View {
 struct MobileCategoryGrid: View {
   let categories: [TwitchCategory]
   let onSelect: (FollowedChannel) -> Void
+  var platformFilter: BrowsePlatformFilter = .all
   var isLoading = false
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -278,7 +280,7 @@ struct MobileCategoryGrid: View {
       }
       ForEach(categories) { category in
         NavigationLink {
-          MobileCategoryStreamsView(category: category, onSelect: onSelect)
+          MobileCategoryStreamsView(category: category, onSelect: onSelect, platformFilter: platformFilter)
         } label: {
           MobileCategoryCard(category: category)
         }
@@ -307,7 +309,7 @@ struct MobileCategoryCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
       Text(category.name).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true)
-      Text(category.platform == .kick ? "Kick" : "Twitch")
+      Text(category.platformLabel)
         .font(.caption2).foregroundStyle(.secondary)
       Text(category.viewerCount ?? 0, format: .number.notation(.compactName))
         .font(.caption).foregroundStyle(.secondary)

@@ -23,11 +23,19 @@ struct StreamCategoryService {
   }
 
   func resolve(_ target: StreamCategoryTarget) async throws -> TwitchCategory {
-    if target.platform == .kick {
-      let matches = try await KickBrowseService.searchCategories(target.name, load: loadData)
-        .filter { $0.name.caseInsensitiveCompare(target.name) == .orderedSame }
-      guard matches.count == 1, let category = matches.first else { throw Failure.unavailable }
-      return category
+    guard let category = try await find(name: target.name, platform: target.platform) else {
+      throw Failure.unavailable
+    }
+    return category
+  }
+
+  func find(name: String, platform: LivePlatform) async throws -> TwitchCategory? {
+    let title = TwitchCategory.lookupName(name)
+    if platform == .kick {
+      guard title.count >= 3 else { return nil }
+      let matches = try await KickBrowseService.searchCategories(title, load: loadData)
+        .filter { $0.matches(title) }
+      return matches.count == 1 ? matches.first : nil
     }
     let query = """
       query StreamCategory($name: String!) {
@@ -36,7 +44,7 @@ struct StreamCategoryService {
       """
     var request = TwitchAPIClient.graphQLRequest()
     request.httpBody = try JSONSerialization.data(
-      withJSONObject: TwitchAPIClient.graphQLBody(query: query, variables: ["name": target.name]))
+      withJSONObject: TwitchAPIClient.graphQLBody(query: query, variables: ["name": title]))
     let (data, response) = try await loadData(request)
     let envelope = try TwitchAPIClient.decode(Envelope.self, from: data, response: response)
     guard envelope.errors?.isEmpty != false, let result = envelope.data else {
@@ -44,8 +52,8 @@ struct StreamCategoryService {
     }
     guard let game = result.game, !game.id.isEmpty,
       [game.name, game.displayName].contains(where: {
-        $0?.caseInsensitiveCompare(target.name) == .orderedSame
-      }) else { throw Failure.unavailable }
+        $0?.caseInsensitiveCompare(title) == .orderedSame
+      }) else { return nil }
     return TwitchCategory(id: game.id, name: game.displayName ?? game.name,
       boxArtURL: game.boxArtURL.flatMap(URL.init(string:)), viewerCount: nil)
   }

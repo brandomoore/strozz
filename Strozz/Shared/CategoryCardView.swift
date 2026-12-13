@@ -73,7 +73,7 @@ struct CategoryCardView: View {
 
   private var caption: some View {
     VStack(alignment: .leading, spacing: CardMetrics.captionLineSpacing) {
-      Text(category.platform == .kick ? "Kick" : "Twitch")
+      Text(category.platformLabel)
         .font(.caption2)
         .foregroundStyle(usesLiftFocusedText ? palette.liftSecondaryText : Color.secondary)
       Text(category.name)
@@ -117,7 +117,7 @@ struct CategoryCardView: View {
   /// One spoken description per category tile: name plus the viewer count when
   /// present, so VoiceOver reads it as a single element.
   private var accessibilityLabel: Text {
-    let platform = category.platform == .kick ? "Kick" : "Twitch"
+    let platform = category.platformLabel
     if let viewers = category.viewerCount {
       return Text("\(category.name), \(platform), \(viewers) watching")
     }

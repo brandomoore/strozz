@@ -52,16 +52,16 @@ final class StreamListRefreshTests: XCTestCase {
     let started = (0..<3).map { expectation(description: "Request \($0)") }
     let loader = ListResponseLoader(started: started)
     let service = BrowseService(loadData: { try await loader.load($0) })
-    let initial = Task { await service.loadStreams(for: category) }
+    let initial = Task { await service.loadStreams(for: category, filter: .twitch) }
     await fulfillment(of: [started[0]], timeout: 2)
     loader.succeed(0, json: categoryJSON(id: "stream-1", title: "Original"))
     await initial.value
     let original = service.categoryStreams
 
-    let older = Task { await service.loadStreams(for: category) }
+    let older = Task { await service.loadStreams(for: category, filter: .twitch) }
     await fulfillment(of: [started[1]], timeout: 2)
     XCTAssertEqual(service.categoryStreams, original)
-    let newest = Task { await service.loadStreams(for: category) }
+    let newest = Task { await service.loadStreams(for: category, filter: .twitch) }
     await fulfillment(of: [started[2]], timeout: 2)
     loader.succeed(1, json: categoryJSON(id: "stale", title: "Stale"))
     await older.value
@@ -80,14 +80,14 @@ final class StreamListRefreshTests: XCTestCase {
     let started = (0..<2).map { expectation(description: "Request \($0)") }
     let loader = ListResponseLoader(started: started)
     let service = BrowseService(loadData: { try await loader.load($0) })
-    let initial = Task { await service.loadStreams(for: category) }
+    let initial = Task { await service.loadStreams(for: category, filter: .twitch) }
     await fulfillment(of: [started[0]], timeout: 2)
     loader.succeed(0, json: categoryJSON(id: "stream-1", title: "Original"))
     await initial.value
     XCTAssertEqual(service.categoryStreams.count, 1)
 
     let other = TwitchCategory(id: "other", name: "Other", boxArtURL: nil, viewerCount: nil)
-    let refresh = Task { await service.loadStreams(for: other) }
+    let refresh = Task { await service.loadStreams(for: other, filter: .twitch) }
     await fulfillment(of: [started[1]], timeout: 2)
     XCTAssertTrue(service.categoryStreams.isEmpty)
     loader.succeed(1, json: #"{"data":{"game":{"streams":{"edges":[]}}}}"#)
@@ -101,13 +101,13 @@ final class StreamListRefreshTests: XCTestCase {
     let started = (0..<2).map { expectation(description: "Request \($0)") }
     let loader = ListResponseLoader(started: started)
     let service = BrowseService(loadData: { try await loader.load($0) })
-    let initial = Task { await service.loadStreams(for: category) }
+    let initial = Task { await service.loadStreams(for: category, filter: .twitch) }
     await fulfillment(of: [started[0]], timeout: 2)
     loader.succeed(0, json: categoryJSON(id: "stream-1", title: "Original"))
     await initial.value
     let original = service.categoryStreams
 
-    let refresh = Task { await service.loadStreams(for: category) }
+    let refresh = Task { await service.loadStreams(for: category, filter: .twitch) }
     await fulfillment(of: [started[1]], timeout: 2)
     loader.fail(1)
     await refresh.value
@@ -180,7 +180,7 @@ final class StreamListRefreshTests: XCTestCase {
     let started = [expectation(description: "Request")]
     let loader = ListResponseLoader(started: started)
     let service = BrowseService(loadData: { try await loader.load($0) })
-    let request = Task { await service.loadStreams(for: category) }
+    let request = Task { await service.loadStreams(for: category, filter: .twitch) }
     await fulfillment(of: started, timeout: 2)
     request.cancel()
     loader.succeed(0, json: categoryJSON(id: "cancelled", title: "Cancelled"))

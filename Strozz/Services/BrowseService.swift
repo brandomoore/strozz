@@ -6,9 +6,8 @@ import OSLog
 @Observable
 final class BrowseService {
     private var storedCategories: [TwitchCategory] = []
-    private(set) var categories: [TwitchCategory] {
-        get { storedCategories.filter { StreamPlatformPreferences.shared.selection.includes($0.platform) } }
-        set { storedCategories = newValue }
+    var categories: [TwitchCategory] {
+        TwitchCategory.visible(storedCategories, for: StreamPlatformPreferences.shared.selection)
     }
     private(set) var isLoadingCategories = false
     private var categoriesSelection = StreamPlatforms.both
@@ -83,7 +82,7 @@ final class BrowseService {
         isLoadingMoreCategories = false
         moreCategoriesErrorMessage = nil
         let context = "\(filter.rawValue):\(StreamLanguagePreference.current())"
-        if categoriesContext != context { categories = [] }
+        if categoriesContext != context { storedCategories = [] }
         categoriesContext = context
         defer { if categoriesRequestID == requestID { isLoadingCategories = false } }
 
@@ -99,7 +98,7 @@ final class BrowseService {
         guard !Task.isCancelled, categoriesRequestID == requestID,
               StreamPlatformPreferences.shared.selection == selection else { return }
         var errors: [String] = []
-        let twitchCategories = apply(results.0, previous: categories.filter { $0.platform == .twitch },
+        let twitchCategories = apply(results.0, previous: storedCategories.filter { $0.platform == .twitch },
                                      platform: "Twitch", errors: &errors)
         let kickCategories: [TwitchCategory]
         switch results.1 {
@@ -107,10 +106,10 @@ final class BrowseService {
             kickCategories = page.categories
             nextKickCategoryPage = page.nextPage
         case .failure(let error):
-            kickCategories = categories.filter { $0.platform == .kick }
+            kickCategories = storedCategories.filter { $0.platform == .kick }
             errors.append(failureMessage(error, platform: "Kick"))
         }
-        categories = KickUnifiedFeed.interleave(twitchCategories, kickCategories, id: \.id)
+        storedCategories = KickUnifiedFeed.interleave(twitchCategories, kickCategories, id: \.id)
         categoryErrorMessage = errors.isEmpty ? nil : errors.joined(separator: "\n")
         prewarmBoxArt(categories)
         recordFixtureState()
@@ -128,8 +127,8 @@ final class BrowseService {
             let result = try await KickBrowseService.categories(page: page, load: loadData)
             guard !Task.isCancelled, request == categoriesRequestID,
                   StreamPlatformPreferences.shared.selection == selection else { return }
-            var seen = Set(categories.map(\.id))
-            categories += result.categories.filter { seen.insert($0.id).inserted }
+            var seen = Set(storedCategories.map(\.id))
+            storedCategories += result.categories.filter { seen.insert($0.id).inserted }
             nextKickCategoryPage = result.nextPage == page ? nil : result.nextPage
         } catch {
             guard !Task.isCancelled, request == categoriesRequestID,
@@ -155,12 +154,10 @@ final class BrowseService {
         }
     }
 
-    func loadStreams(for category: TwitchCategory? = nil, filter: BrowsePlatformFilter = .twitch,
-                     mixCategoryPlatforms: Bool = false) async {
+    func loadStreams(for category: TwitchCategory? = nil, filter: BrowsePlatformFilter = .all) async {
         let selection = StreamPlatformPreferences.shared.selection
         streamsSelection = selection
-        let filter = selection.resolve(mixCategoryPlatforms ? .all
-            : category.map { $0.platform == .kick ? BrowsePlatformFilter.kick : .twitch } ?? filter)
+        let filter = selection.resolve(filter)
         let requestID = UUID()
         streamsRequestID = requestID
         isLoadingStreams = true
@@ -180,23 +177,30 @@ final class BrowseService {
             if streamsRequestID == requestID { isLoadingStreams = false }
         }
 
+        let resolver = StreamCategoryService(loadData: loadData)
         async let twitch = capture {
             guard filter.includes(.twitch) else { return [FollowedChannel]() }
-            if let category { return try await self.fetchStreams(for: category, limit: 100) }
+            if let category {
+                if category.platform == .twitch { return try await self.fetchStreams(for: category, limit: 100) }
+                guard let twitch = try await resolver.find(name: category.name, platform: .twitch) else {
+                    return []
+                }
+                return try await self.fetchStreams(for: twitch, limit: 100)
+            }
             return try await RecommendationsService.fetchRecommendedChannels(limit: 30, loadData: self.loadData)
         }
         async let kick = capture {
             guard filter.includes(.kick) else {
                 return KickBrowseService.Page(channels: [], categories: [], nextCursor: nil)
             }
-            var categoryID = category?.sourceID
-            if let category, category.platform != .kick {
-                let matches = try await KickBrowseService.searchCategories(category.name, load: self.loadData)
-                    .filter { $0.name.caseInsensitiveCompare(category.name) == .orderedSame }
-                guard matches.count == 1 else {
+            var categoryID: String?
+            if let category {
+                if category.platform == .kick { categoryID = category.sourceID }
+                else if let paired = category.pairedKickID { categoryID = paired }
+                else { categoryID = try await resolver.find(name: category.name, platform: .kick)?.sourceID }
+                guard categoryID != nil else {
                     return KickBrowseService.Page(channels: [], categories: [], nextCursor: nil)
                 }
-                categoryID = matches.first?.sourceID
             }
             return try await KickBrowseService.page(categoryID: categoryID, load: self.loadData)
         }
@@ -416,10 +420,10 @@ final class BrowseService {
             }
             """
 
-        let responseData = try await performGQL(
-            query: query, variables: ["id": category.id, "first": limit])
+        let responseData = try await performGQL(query: query, variables: ["id": category.sourceID, "first": limit])
         let decoded = try TwitchAPIClient.decode(GQLEnvelope.self, from: responseData)
-        let edges = decoded.data?.game?.streams?.edges ?? []
+        guard let data = decoded.data else { throw URLError(.badServerResponse) }
+        let edges = data.game?.streams?.edges ?? []
 
         return edges.compactMap { edge -> FollowedChannel? in
             guard let node = edge.node,
