@@ -12,13 +12,16 @@ struct StrozzMobileApp: App {
   @State private var playback = MobilePlaybackSession()
   @State private var kickFollows: KickFollowingStore
   @State private var kickDiscovery: KickDiscoveryService
+  @State private var cardViewers: YouTubeConcurrentViewersService
   @State private var kickSignIn = MobileKickSignIn()
   @State private var showDisabledKickNotice = false
 
   init() {
     let kickFollows = KickFollowingStore()
     _kickFollows = State(initialValue: kickFollows)
-    _kickDiscovery = State(initialValue: KickDiscoveryService(follows: kickFollows))
+    let kick = KickDiscoveryService(follows: kickFollows)
+    _kickDiscovery = State(initialValue: kick)
+    _cardViewers = State(initialValue: YouTubeConcurrentViewersService(kick: kick))
     PlaybackTelemetrySentry.start()
     SDImageCodersManager.shared.addCoder(SDImageWebPCoder.shared)
     ImageCacheConfigurator.configure()
@@ -73,6 +76,7 @@ struct StrozzMobileApp: App {
       .environment(playback)
       .environment(kickFollows)
       .environment(kickDiscovery)
+      .environment(cardViewers)
       .environment(kickSignIn)
       .onOpenURL { url in
         guard url.scheme == "strozz", url.host == "connect", url.path == "/kick" else { return }
@@ -118,6 +122,7 @@ struct MobileRootView: View {
   @Environment(ThemeManager.self) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(MobilePlaybackSession.self) private var playback
   @Environment(TwitchAuthSession.self) private var auth
@@ -170,6 +175,9 @@ struct MobileRootView: View {
     .environment(vodProgress)
     .environment(follows)
     .environment(returnRefresh)
+    .task(id: scenePhase == .active && playback.channel == nil, priority: .utility) {
+      if scenePhase == .active, playback.channel == nil { await viewers?.refreshCatalogWhileActive() }
+    }
     .task(id: scenePhase == .active && playback.channel == nil
       && StreamPlatformPreferences.shared.selection.includesKick) {
       guard scenePhase == .active, playback.channel == nil,

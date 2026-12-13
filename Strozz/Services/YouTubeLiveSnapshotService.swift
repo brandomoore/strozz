@@ -22,8 +22,8 @@ final class YouTubeLiveSnapshotService {
   /// Parameter-free GET — no viewer data is ever sent.
   private static let remoteURL = URL(
     string: "https://raw.githubusercontent.com/brandomoore/strozz/data/youtube-live.json")!
-  private static let bundledResource = "YouTubeLive"
-  private static let cacheFileName = "YouTubeLive.cache.json"
+  private nonisolated static let bundledResource = "YouTubeLive"
+  private nonisolated static let cacheFileName = "YouTubeLive.cache.json"
   private static let etagDefaultsKey = PersistenceKey.youTubeLiveETag
   private static let lastFetchDefaultsKey = PersistenceKey.youTubeLiveLastFetch
   /// Live status is time-sensitive, so refresh far more often than the slow
@@ -31,11 +31,8 @@ final class YouTubeLiveSnapshotService {
   private static let minFetchInterval: TimeInterval = 120
 
   /// YouTube channel ID -> current live presence.
-  private(set) var presences: [String: YouTubePresence]
-
-  init() {
-    presences = Self.loadCached() ?? Self.loadBundled() ?? [:]
-  }
+  private(set) var presences: [String: YouTubePresence] = [:]
+  private var loadedLocal = false
 
   /// The live presence for a YouTube channel ID, or nil when it isn't in the
   /// snapshot (treated as "not live / unknown").
@@ -43,30 +40,15 @@ final class YouTubeLiveSnapshotService {
     presences[channelID]
   }
 
-  /// Merges freshly-resolved concurrent viewer counts (keyed by YouTube channel
-  /// ID) into the loaded presences, so a live channel whose snapshot shipped a
-  /// `nil`/stale viewer count gains the real "watching now" number. Only known,
-  /// still-live channels are updated; entries without a new count keep whatever
-  /// the snapshot provided. Both the Home cards and the player read `presences`,
-  /// so this enriches both at once. The video ID/title/live flag are preserved.
-  func applyConcurrentViewerCounts(_ countsByChannelID: [String: Int]) {
-    guard !countsByChannelID.isEmpty else { return }
-    for (channelID, viewers) in countsByChannelID {
-      guard let existing = presences[channelID], existing.isLive else { continue }
-      presences[channelID] = YouTubePresence(
-        channelID: existing.channelID,
-        isLive: existing.isLive,
-        viewerCount: viewers,
-        videoID: existing.videoID,
-        title: existing.title
-      )
-    }
-  }
-
   /// Conditionally refreshes from the remote (throttled, ETag-aware). Falls back
   /// silently to whatever is already loaded on any failure — presence must never
   /// block the Following rail.
   func refreshIfNeeded(force: Bool = false) async {
+    if !loadedLocal {
+      let cached = await Self.localPresences()
+      guard !Task.isCancelled else { return }
+      if !loadedLocal { presences = cached; loadedLocal = true }
+    }
     let defaults = UserDefaults.standard
     if !force, let last = defaults.object(forKey: Self.lastFetchDefaultsKey) as? Date,
       Date().timeIntervalSince(last) < Self.minFetchInterval {
@@ -87,9 +69,7 @@ final class YouTubeLiveSnapshotService {
     defaults.set(Date(), forKey: Self.lastFetchDefaultsKey)
 
     guard http.statusCode == 200 else { return }  // 304 -> keep current snapshot
-    guard let decoded = Self.decode(data) else { return }
-
-    Self.writeCache(data)
+    guard let decoded = await Self.cache(data), !Task.isCancelled else { return }
     if let etag = http.value(forHTTPHeaderField: "ETag") {
       defaults.set(etag, forKey: Self.etagDefaultsKey)
     }
@@ -109,7 +89,11 @@ final class YouTubeLiveSnapshotService {
     }
   }
 
-  private static func decode(_ data: Data) -> [String: YouTubePresence]? {
+  private nonisolated static func localPresences() async -> [String: YouTubePresence] {
+    loadCached() ?? loadBundled() ?? [:]
+  }
+
+  private nonisolated static func decode(_ data: Data) -> [String: YouTubePresence]? {
     guard let document = try? YouTubeConfig.sharedDecoder.decode(Document.self, from: data) else { return nil }
     var result: [String: YouTubePresence] = [:]
     for (rawID, entry) in document.streams {
@@ -128,19 +112,19 @@ final class YouTubeLiveSnapshotService {
     return result
   }
 
-  private static func loadBundled() -> [String: YouTubePresence]? {
+  private nonisolated static func loadBundled() -> [String: YouTubePresence]? {
     guard let url = Bundle.main.url(forResource: bundledResource, withExtension: "json"),
       let data = try? Data(contentsOf: url)
     else { return nil }
     return decode(data)
   }
 
-  private static func loadCached() -> [String: YouTubePresence]? {
+  private nonisolated static func loadCached() -> [String: YouTubePresence]? {
     guard let url = cacheURL, let data = try? Data(contentsOf: url) else { return nil }
     return decode(data)
   }
 
-  private static var cacheURL: URL? {
+  private nonisolated static var cacheURL: URL? {
     guard
       let dir = try? FileManager.default.url(
         for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -148,8 +132,9 @@ final class YouTubeLiveSnapshotService {
     return dir.appendingPathComponent(cacheFileName)
   }
 
-  private static func writeCache(_ data: Data) {
-    guard let url = cacheURL else { return }
-    try? data.write(to: url, options: .atomic)
+  private nonisolated static func cache(_ data: Data) async -> [String: YouTubePresence]? {
+    guard let decoded = decode(data), !Task.isCancelled else { return nil }
+    if let url = cacheURL { try? data.write(to: url, options: .atomic) }
+    return decoded
   }
 }

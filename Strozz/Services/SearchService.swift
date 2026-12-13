@@ -25,6 +25,7 @@ final class SearchService {
     private let loadData: NetworkClient.DataLoader
     private let loadKickSearch: @Sendable (String) async throws -> KickBrowseService.SearchPage
     private let creatorLinks: [String: String]?
+    @ObservationIgnored private var detailTask: Task<Void, Never>?
 
     init(creatorLinks: [String: String]? = nil,
          loadData: @escaping NetworkClient.DataLoader = { try await NetworkClient.api.data(for: $0) },
@@ -41,6 +42,7 @@ final class SearchService {
     // MARK: - Public API
 
     func clear() {
+        detailTask?.cancel()
         requestID = UUID()
         query = ""
         channelResults = []
@@ -51,6 +53,7 @@ final class SearchService {
 
     func search(_ rawQuery: String, preservingResultsOnFailure: Bool = false,
                 filter: BrowsePlatformFilter = .all) async {
+        detailTask?.cancel()
         let selection = StreamPlatformPreferences.shared.selection
         let filter = selection.resolve(filter)
         let currentRequestID = UUID()
@@ -64,7 +67,7 @@ final class SearchService {
             return channel
         }
         storedCategories.removeAll { !filter.includes($0.platform) }
-        let previousKickChannels = channelResults.filter { $0.platform == .kick }
+        let previousKickChannels = channelResults.compactMap { $0.platform == .kick ? $0 : $0.kick?.followedChannel }
         let previousKickCategories = storedCategories.filter { $0.platform == .kick }
 
         guard !trimmed.isEmpty else {
@@ -82,46 +85,62 @@ final class SearchService {
         }
 
         async let kick = kickResult(for: trimmed, enabled: filter.includes(.kick))
+        var twitchChannels = preservingResultsOnFailure ? channelResults.filter { $0.platform == .twitch } : []
+        var categories = preservingResultsOnFailure ? storedCategories.filter { $0.platform == .twitch } : []
+        var errors: [String] = []
         do {
             let results = filter.includes(.twitch) ? try await fetchSearchResults(for: trimmed)
                 : SearchResults(channels: [], categories: [])
             // Ignore stale responses if the query changed while in flight.
             guard !Task.isCancelled, requestID == currentRequestID, query == trimmed,
                   StreamPlatformPreferences.shared.selection == selection else { return }
-            channelResults = results.channels + (preservingResultsOnFailure ? previousKickChannels : [])
-            storedCategories = results.categories + (preservingResultsOnFailure ? previousKickCategories : [])
-            prewarmStaticArtwork(channels: results.channels, categories: results.categories)
+            twitchChannels = results.channels
+            categories = results.categories
         } catch {
             guard !Task.isCancelled, requestID == currentRequestID, query == trimmed,
                   StreamPlatformPreferences.shared.selection == selection else { return }
-            if !preservingResultsOnFailure {
-                channelResults = []
-                storedCategories = []
-            }
-            errorMessage = "Could not search right now."
+            errors.append("Could not search right now.")
         }
         let kickResult = await kick
         guard !Task.isCancelled, requestID == currentRequestID, query == trimmed,
               StreamPlatformPreferences.shared.selection == selection else { return }
+        var kickChannels: [FollowedChannel]
+        var needsDetails: [FollowedChannel] = []
         switch kickResult {
         case .success(let result):
-            channelResults.removeAll { $0.platform == .kick }
-            storedCategories.removeAll { $0.platform == .kick }
-            channelResults.append(contentsOf: result.channels)
-            storedCategories.append(contentsOf: result.categories)
-            if let warning = result.warning {
-                errorMessage = [errorMessage, warning].compactMap { $0 }.joined(separator: "\n")
-            }
+            kickChannels = result.channels
+            categories += result.categories
+            needsDetails = result.channels.filter { $0.isLive && $0.title.isEmpty && $0.viewerCount == nil }
+            if let warning = result.warning { errors.append(warning) }
         case .failure(let error):
-            errorMessage = [errorMessage,
-                String(localized: "Kick search is unavailable: \(error.localizedDescription)")]
-                .compactMap { $0 }.joined(separator: "\n")
+            kickChannels = preservingResultsOnFailure ? previousKickChannels : []
+            if preservingResultsOnFailure { categories += previousKickCategories }
+            errors.append(String(localized: "Kick search is unavailable: \(error.localizedDescription)"))
         }
-        let twitch = channelResults.filter { $0.platform == .twitch }
-        channelResults = KickUnifiedFeed.mergeDirectory(twitch: twitch,
-            kick: channelResults.filter { $0.platform == .kick },
-            links: creatorLinks ?? KickUnifiedFeed.confirmedLinks(for: twitch))
+        let links = creatorLinks ?? KickUnifiedFeed.confirmedLinks(for: twitchChannels)
+        channelResults = KickUnifiedFeed.mergeDirectory(twitch: twitchChannels, kick: kickChannels, links: links)
+        storedCategories = categories
+        errorMessage = errors.isEmpty ? nil : errors.joined(separator: "\n")
+        prewarmStaticArtwork(channels: channelResults, categories: categories)
         if !hasResults, errorMessage == nil { errorMessage = "No results for \"\(trimmed)\"." }
+        guard !needsDetails.isEmpty else { return }
+        detailTask = Task(priority: .utility) { [weak self, loadData] in
+            let failures = await KickBrowseService.searchDetails(for: needsDetails, load: loadData) { [weak self] detail in
+                guard let self, !Task.isCancelled, requestID == currentRequestID,
+                      StreamPlatformPreferences.shared.selection == selection else { return }
+                if let index = storedChannels.firstIndex(where: { $0.channelKey == "kick:\(detail.slug)" }) {
+                    storedChannels[index] = detail.followedChannel
+                } else if let index = storedChannels.firstIndex(where: { $0.kick?.slug == detail.slug }) {
+                    storedChannels[index].kick = detail
+                }
+            }
+            guard let self, !Task.isCancelled, requestID == currentRequestID,
+                  StreamPlatformPreferences.shared.selection == selection else { return }
+            if failures > 0 {
+                errorMessage = [errorMessage, String(localized: "Some Kick channel details couldn't be refreshed.")]
+                    .compactMap { $0 }.joined(separator: "\n")
+            }
+        }
     }
 
     private func kickResult(for query: String, enabled: Bool) async -> Result<KickBrowseService.SearchPage, Error> {

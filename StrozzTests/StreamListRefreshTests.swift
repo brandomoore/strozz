@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 
 @testable import Strozz
@@ -137,6 +138,52 @@ final class StreamListRefreshTests: XCTestCase {
     XCTAssertEqual(service.channelResults, original)
     XCTAssertNotNil(service.errorMessage)
     XCTAssertFalse(service.isSearching)
+  }
+
+  func testSearchPublishesBothProvidersBeforeKickDetailsAndKeepsCardIdentity() async throws {
+    let twitchStarted = expectation(description: "Twitch roster")
+    let kickStarted = expectation(description: "Kick roster")
+    let detailStarted = expectation(description: "Optional Kick details")
+    let slowerDetailStarted = expectation(description: "Second Kick detail")
+    let twitch = ListResponseLoader(started: [twitchStarted])
+    let kick = ListResponseLoader(started: [kickStarted])
+    let detail = ListResponseLoader(started: [detailStarted])
+    let slowerDetail = ListResponseLoader(started: [slowerDetailStarted])
+    let service = SearchService(creatorLinks: ["example": "one"], loadData: { request in
+      if request.url?.host == "kick.com" {
+        return try await (request.url?.lastPathComponent == "two" ? slowerDetail : detail).load(request)
+      }
+      return try await twitch.load(request)
+    }, loadKickSearch: { term in
+      try await KickBrowseService.search(term) { try await kick.load($0) }
+    })
+    let search = Task { await service.search("example") }
+    await fulfillment(of: [twitchStarted, kickStarted], timeout: 2)
+    let partial = expectation(description: "No Twitch-only publication")
+    partial.isInverted = true
+    withObservationTracking { _ = service.channelResults } onChange: { partial.fulfill() }
+    twitch.succeed(0, json: searchJSON(title: "Live"))
+    await fulfillment(of: [partial], timeout: 0.1)
+    XCTAssertTrue(service.channelResults.isEmpty)
+    kick.succeed(0, json: #"{"channels":[{"slug":"one","user":{"username":"One"},"isLive":true},{"slug":"two","user":{"username":"Two"},"isLive":true}],"categories":[]}"#)
+    await fulfillment(of: [detailStarted, slowerDetailStarted], timeout: 2)
+    await search.value
+    let keys = service.channelResults.map(\.channelKey)
+    XCTAssertEqual(keys, ["example", "kick:two"])
+    XCTAssertFalse(service.isSearching)
+    XCTAssertEqual(service.channelResults.first?.combinedViewerCount, 100)
+    let updated = expectation(description: "Badge update")
+    withObservationTracking { _ = service.channelResults } onChange: { updated.fulfill() }
+    detail.succeed(0, json: #"{"slug":"one","livestream":{"viewer_count":42}}"#)
+    await fulfillment(of: [updated], timeout: 2)
+    XCTAssertEqual(service.channelResults.first?.combinedViewerCount, 142)
+    XCTAssertNil(service.channelResults.last?.combinedViewerCount)
+    let lastUpdated = expectation(description: "Standalone Kick badge update")
+    withObservationTracking { _ = service.channelResults } onChange: { lastUpdated.fulfill() }
+    slowerDetail.succeed(0, json: #"{"slug":"two","livestream":{"viewer_count":0}}"#)
+    await fulfillment(of: [lastUpdated], timeout: 2)
+    XCTAssertEqual(service.channelResults.last?.combinedViewerCount, 0)
+    XCTAssertEqual(service.channelResults.map(\.channelKey), keys)
   }
 
   func testClearingAndRepeatingSearchRejectsOlderSameQueryResponse() async {

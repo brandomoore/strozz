@@ -93,6 +93,7 @@ struct MobileHomeView: View {
   @State private var selectedVideo: MobileVODSelection?
   @State private var personalRefreshID = UUID()
   @State private var personalLoading = true
+  @State private var hasLoadedPersonalStreams = false
   @State private var personalError: String?
   @State private var hasAppeared = false
   private var twitchAuthenticated: Bool {
@@ -109,7 +110,7 @@ struct MobileHomeView: View {
   }
   private var personalizationID: String {
     "\(auth.userID ?? "")|\(follows.lastUpdatedAt?.timeIntervalSinceReferenceDate ?? 0)|\(personalizedEnabled)|"
-      + "\(kick.lastUpdatedAt?.timeIntervalSinceReferenceDate ?? 0)|\(StreamPlatformPreferences.shared.selection.rawValue)|"
+      + "\(shortcutsLoading)|\(kick.rosterUpdatedAt?.timeIntervalSinceReferenceDate ?? 0)|\(StreamPlatformPreferences.shared.selection.rawValue)|"
       + history.entries.map { "\($0.channelKey):\($0.watchCount)" }.joined(separator: ",")
   }
   private var allLiveFollows: [FollowedChannel] {
@@ -118,22 +119,28 @@ struct MobileHomeView: View {
         isDemo: follows.isUsingDemoData, category: nil), liveOnly: true)
   }
   private var visibleFollows: [FollowedChannel] {
-    allLiveFollows.filter { channel in category.map {
+    guard !shortcutsLoading else { return [] }
+    return allLiveFollows.filter { channel in category.map {
         $0.matches(channel.gameName)
       } ?? true }
   }
   private var shortcutsLoading: Bool {
-    !kick.isConnected
-      && (restoringTwitch || (twitchAuthenticated && follows.lastUpdatedAt == nil && follows.errorMessage == nil))
+    kick.awaitingInitialRoster || restoringTwitch
+      || (twitchAuthenticated && !follows.hasLoadedLiveRoster)
   }
   private var homeChannels: [FollowedChannel] {
+    guard !homeStreamsInitiallyLoading else { return [] }
     let base = personalFeed ? personalChannels
-      : category == nil ? recommendations.channels : categoryStreams.categoryStreams
+      : category == nil ? recommendations.channels : KickUnifiedFeed.sortedByViewers(categoryStreams.categoryStreams)
     let merged = kick.mergedRecommendations(base, includeNew: false)
-    return (personalFeed ? merged : KickUnifiedFeed.sortedByViewers(merged))
+    return merged
       .filter { channel in
       category.map { $0.matches(channel.gameName) } ?? true
     }
+  }
+
+  private var homeStreamsInitiallyLoading: Bool {
+    shortcutsLoading || (personalFeed ? !hasLoadedPersonalStreams : !recommendations.hasLoadedStreams)
   }
 
   private struct KickRefreshIdentity: Equatable {
@@ -142,9 +149,9 @@ struct MobileHomeView: View {
   }
 
   var body: some View {
-    let shortcutChannels = visibleFollows
+    let shortcutChannels = homeStreamsInitiallyLoading ? [] : visibleFollows
     let shortcutRows = MobileFollowedShortcutCount.rows(
-      visibleCount: shortcutChannels.count, isLoading: shortcutsLoading,
+      visibleCount: shortcutChannels.count, isLoading: homeStreamsInitiallyLoading,
       cachedCount: followedSkeletonCount, accessibilitySize: typeSize.isAccessibilitySize)
     GeometryReader { viewport in
       ScrollViewReader { proxy in
@@ -189,7 +196,7 @@ struct MobileHomeView: View {
                 if showsFollowedShortcuts {
                   MobileFollowedShortcuts(channels: shortcutChannels, onSelect: onSelect,
                                          onSeeAll: { feed = .following },
-                                         isLoading: shortcutsLoading,
+                                         isLoading: homeStreamsInitiallyLoading,
                                          authenticated: twitchAuthenticated || kick.isConnected,
                                          isRestoringAccount: restoringTwitch && !kick.isConnected,
                                          skeletonCount: followedSkeletonCount)
@@ -211,10 +218,10 @@ struct MobileHomeView: View {
                 }
                 MobileLiveFeedContent(
                   channels: homeChannels,
-                  isLoading: personalFeed ? (personalLoading || (twitchAuthenticated
+                  isLoading: homeStreamsInitiallyLoading || (personalFeed ? (personalLoading || (twitchAuthenticated
                     && (follows.isRefreshing || (follows.lastUpdatedAt == nil && follows.errorMessage == nil))))
                     : (category == nil ? recommendations.isLoading || recommendations.lastUpdatedAt == nil
-                      : categoryStreams.isLoadingStreams),
+                      : categoryStreams.isLoadingStreams)),
                   errorMessage: personalFeed ? personalError
                     : (category == nil ? recommendations.errorMessage : categoryStreams.streamsErrorMessage),
                   preview: preview, onSelect: onSelect, onRetry: { Task { await refreshLive() } })
@@ -351,7 +358,7 @@ struct MobileHomeView: View {
     personalLoading = true
     personalError = nil
     defer { if refreshID == personalRefreshID { personalLoading = false } }
-    guard personalFeed else { return }
+    guard personalFeed, !shortcutsLoading else { return }
     let logins = history.entries.filter { $0.platform == .twitch }
       .sorted { ($0.watchCount, $0.lastWatchedAt) > ($1.watchCount, $1.lastWatchedAt) }
       .prefix(20).map(\.login)
@@ -360,7 +367,7 @@ struct MobileHomeView: View {
     async let watchedKick = KickDiscoveryService.loadChannels(
       kickLogins, load: { try await KickPlaybackService.channel($0) },
       isCurrent: { personalRefreshID == refreshID })
-    await affinity.refreshIfNeeded()
+    async let updatedAffinity: Void = affinity.refreshIfNeeded()
     guard !Task.isCancelled, refreshID == personalRefreshID else { return }
     await service.refresh(
       follows: allLiveFollows,
@@ -375,9 +382,11 @@ struct MobileHomeView: View {
       follows: allLiveFollows,
       watched: loaded + loadedKick.channels.values.map(\.followedChannel),
       recommendations: service.channels, history: history.entries, category: nil)
+    hasLoadedPersonalStreams = true
     if loadedKick.failures > 0 {
       personalError = String(localized: "Some recently watched Kick channels couldn't be refreshed.")
     }
+    await updatedAffinity
   }
 }
 
@@ -529,6 +538,7 @@ struct MobileFollowedShortcuts: View {
 struct MobileFollowedShortcut: View {
   let channel: FollowedChannel
   @Environment(\.themePalette) private var palette
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
 
   var body: some View {
     HStack(spacing: 8) {
@@ -545,7 +555,7 @@ struct MobileFollowedShortcut: View {
           .font(.caption2).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
       }
       Spacer(minLength: 0)
-      if let count = channel.combinedViewerCount {
+      if let count = viewers?.total(for: channel) ?? channel.combinedViewerCount {
         Text(count, format: .number.notation(.compactName))
           .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
           .accessibilityLabel("\(count) viewers")
@@ -555,6 +565,7 @@ struct MobileFollowedShortcut: View {
     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     .background(palette.cardOpaqueSurface, in: RoundedRectangle(cornerRadius: 12))
     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.cardOpaqueBorder, lineWidth: 0.5) }
+    .observingCardViewers(for: channel)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }
@@ -620,6 +631,7 @@ struct MobileFollowingContent: View {
 struct MobileFollowingRow: View {
   let channel: FollowedChannel
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
 
   var body: some View {
     let layout = typeSize.isAccessibilitySize
@@ -627,7 +639,7 @@ struct MobileFollowingRow: View {
       : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
     layout {
       MobileStreamArtwork(channelKey: channel.channelKey, thumbnailURL: channel.thumbnailURL,
-                          isLive: channel.isLive, viewerCount: channel.combinedViewerCount,
+                          isLive: channel.isLive, viewerCount: viewers?.total(for: channel) ?? channel.combinedViewerCount,
                           isCompact: !typeSize.isAccessibilitySize)
         .frame(width: typeSize.isAccessibilitySize ? nil : 116)
       VStack(alignment: .leading, spacing: 3) {
@@ -645,6 +657,7 @@ struct MobileFollowingRow: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .observingCardViewers(for: channel)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }

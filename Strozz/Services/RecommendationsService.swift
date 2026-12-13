@@ -13,6 +13,8 @@ final class RecommendationsService {
     }
     var categories: [TwitchCategory] { browse.categories }
     private(set) var isLoading = false
+    private var loadedSelection: StreamPlatforms?
+    var hasLoadedStreams: Bool { loadedSelection == StreamPlatformPreferences.shared.selection }
     private var requestSelection = StreamPlatforms.both
     private var storedErrorMessage: String?
     private(set) var errorMessage: String? {
@@ -35,7 +37,7 @@ final class RecommendationsService {
         let request = UUID()
         refreshID = request
         let currentLanguage = StreamLanguagePreference.current()
-        if language != currentLanguage { channels = [] }
+        if language != currentLanguage { channels = []; loadedSelection = nil }
         language = currentLanguage
         isLoading = true
         errorMessage = nil
@@ -48,10 +50,14 @@ final class RecommendationsService {
 
         async let streams: Void = browse.loadStreams(filter: .all)
         async let games: Void = browse.loadCategories(filter: .all)
-        _ = await (streams, games)
+        await streams
         guard !Task.isCancelled, refreshID == request,
               StreamPlatformPreferences.shared.selection == selection else { return }
         channels = KickUnifiedFeed.sortedByViewers(browse.categoryStreams)
+        loadedSelection = selection
+        await games
+        guard !Task.isCancelled, refreshID == request,
+              StreamPlatformPreferences.shared.selection == selection else { return }
         let failures = [browse.streamsErrorMessage, browse.categoryErrorMessage].compactMap { $0 }
         errorMessage = failures.isEmpty ? nil : Array(Set(failures)).sorted().joined(separator: "\n")
         prewarmStaticArtwork(channels: channels, categories: categories)

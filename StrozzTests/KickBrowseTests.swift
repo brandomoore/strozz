@@ -488,15 +488,15 @@ final class KickBrowseTests: XCTestCase {
     XCTAssertEqual(result.categories.first?.boxArtURL?.host, "files.kick.com")
   }
 
-  func testSearchEnrichmentFailureRetainsBasicRowAndReportsWarning() async throws {
+  func testKickSearchReturnsBaseRowsWithoutFetchingChannelDetails() async throws {
     let result = try await KickBrowseService.search("just chat") { request in
-      guard request.url?.path == "/api/search" else { throw URLError(.timedOut) }
+      XCTAssertEqual(request.url?.path, "/api/search")
       XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
         .queryItems?.first?.value, "just chat")
       return Self.response(request, data: Data(#"{"channels":[{"slug":"one","user":{"username":"One"},"isLive":true}],"categories":[]}"#.utf8))
     }
     XCTAssertEqual(result.channels.map(\.channelKey), ["kick:one"])
-    XCTAssertNotNil(result.warning)
+    XCTAssertNil(result.warning)
     XCTAssertNil(result.channels.first?.viewerCount)
   }
 

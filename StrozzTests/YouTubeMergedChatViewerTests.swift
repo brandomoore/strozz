@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 
 #if os(tvOS)
@@ -104,6 +105,37 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
       {"isLiveNow":false,"originalViewCount":"14841"}
       """
     XCTAssertNil(YouTubeConcurrentViewersService.concurrentViewers(inWatchHTML: html))
+  }
+
+  func testVisibleCardsShareOneLateLookupWithoutChangingFeedCounts() async throws {
+    let started = expectation(description: "YouTube lookup started")
+    let (result, continuation) = AsyncStream<Int>.makeStream()
+    let service = YouTubeConcurrentViewersService(kick: KickDiscoveryService(follows: KickFollowingStore())) { target in
+      XCTAssertEqual(target, .channel("@linked"))
+      started.fulfill()
+      for await count in result { return count }
+      return nil
+    }
+    var linked = KickChannel(slug: "stream", displayName: "Stream", title: "", category: "", viewerCount: 7,
+      isLive: true, chatroomID: nil, imageURL: nil)
+    linked.youtubeTarget = "@linked"
+    let card = linked.followedChannel
+    let target = try XCTUnwrap(service.target(for: card))
+    let first = Task { await service.observe(target) }
+    let second = Task { await service.observe(target) }
+    defer { first.cancel(); second.cancel(); continuation.finish() }
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertEqual(service.total(for: card), 7)
+    XCTAssertFalse(service.hasYouTubeSimulcast(card))
+    let updated = expectation(description: "YouTube badge update")
+    withObservationTracking { _ = service.total(for: card) } onChange: { updated.fulfill() }
+    continuation.yield(20)
+    await fulfillment(of: [updated], timeout: 2)
+    XCTAssertEqual(service.total(for: card), 27)
+    XCTAssertTrue(service.hasYouTubeSimulcast(card))
+    XCTAssertEqual(card.combinedViewerCount, 7)
+    linked.youtubeTarget = nil
+    XCTAssertEqual(service.total(for: linked.followedChannel), 7)
   }
 
   func testYouTubeChatDisconnectClearsItsViewerCount() {

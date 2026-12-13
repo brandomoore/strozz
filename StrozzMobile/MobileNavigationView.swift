@@ -52,13 +52,14 @@ struct MobileRootSidebar: View {
   }
 
   var body: some View {
-    MobileBrowsingSidebar(
+    let waiting = kick.awaitingInitialRoster || (twitchAuthenticated && !follows.hasLoadedLiveRoster)
+    return MobileBrowsingSidebar(
       selection: $selection,
-      channels: kick.mergedFollowing(MobileHomeFeed.visibleFollows(
+      channels: waiting ? [] : kick.mergedFollowing(MobileHomeFeed.visibleFollows(
         follows.channels, authenticated: twitchAuthenticated, isDemo: follows.isUsingDemoData, category: nil), liveOnly: true),
       authenticated: twitchAuthenticated || kick.isConnected,
-      restoring: StreamPlatformPreferences.shared.selection.includesTwitch && sync.isRestoringAccount && !kick.isConnected,
-      loading: twitchAuthenticated && (follows.isLoading || (follows.lastUpdatedAt == nil && follows.errorMessage == nil)),
+      restoring: (StreamPlatformPreferences.shared.selection.includesTwitch && sync.isRestoringAccount || kick.awaitingInitialRoster) && !kick.isConnected,
+      loading: waiting || follows.isLoading,
       errorMessage: (twitchAuthenticated ? follows.errorMessage : nil)
         ?? kick.errorMessage ?? (kick.isConnected ? kick.follows.errorMessage : nil), onSelect: onSelect,
       onRetry: { Task { await refresh() } })
@@ -73,6 +74,7 @@ struct MobileRootSidebar: View {
 }
 
 struct MobileBrowsingSidebar: View {
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
   @Binding var selection: Int
   let channels: [FollowedChannel]
   let authenticated: Bool
@@ -126,12 +128,13 @@ struct MobileBrowsingSidebar: View {
           ForEach(channels, id: \.channelKey) { channel in
             Button { onSelect(channel) } label: {
               MobileSidebarChannelRow(name: channel.displayName, category: channel.gameName,
-                title: channel.title, viewers: channel.combinedViewerCount, avatarURL: channel.profileImageURL,
+                title: channel.title, viewers: viewers?.total(for: channel) ?? channel.combinedViewerCount, avatarURL: channel.profileImageURL,
                 channel: channel)
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
             .accessibilityIdentifier("sidebar-stream-\(channel.channelKey)")
+            .observingCardViewers(for: channel)
             .accessibilityHidden(!isEnabled)
           }
         }

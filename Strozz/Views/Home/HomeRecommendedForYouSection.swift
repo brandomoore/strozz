@@ -4,6 +4,7 @@ import SwiftUI
 /// recommendations. Disabled personalization does not reserve a rail.
 struct HomeRecommendedForYouSection: View {
   let personalizedEnabled: Bool
+  var waitingForRoster = false
   let rail: ChannelRailMetrics
   let style: HomeRailStyle
   let onWatch: (FollowedChannel) -> Void
@@ -15,7 +16,7 @@ struct HomeRecommendedForYouSection: View {
   private var personalized: PersonalizedRecommendationsService { environment.personalized }
 
   var body: some View {
-    let channels = environment.kickDiscovery.mergedRecommendations(
+    let channels = waitingForRoster ? [] : environment.kickDiscovery.mergedRecommendations(
       personalized.channels, blocked: environment.feedback.blockedLogins, includeNew: false)
 
     if personalizedEnabled {
@@ -36,7 +37,7 @@ struct HomeRecommendedForYouSection: View {
         if channels.isEmpty {
           HomeStreamRailPlaceholder(
             rail: rail, style: style,
-            isLoading: personalized.isLoading || personalized.lastUpdatedAt == nil,
+            isLoading: waitingForRoster || personalized.isLoading || personalized.lastUpdatedAt == nil,
             emptyMessage: "No personalized recommendations are available right now.")
         } else {
           HomeRailScrollView(rail: rail, style: style) {

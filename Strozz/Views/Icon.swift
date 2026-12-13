@@ -3,12 +3,16 @@ import SwiftUI
 struct ChannelPlatformIcons: View {
   let channel: FollowedChannel
   var size: CGFloat = 14
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
 
   var body: some View {
     HStack(spacing: 4) {
       Icon(glyph: primaryGlyph, size: size).accessibilityLabel(channel.platform.title)
       if channel.platform != .kick, channel.kick != nil {
         Icon(glyph: .brandKick, size: size).accessibilityLabel("Kick")
+      }
+      if viewers?.hasYouTubeSimulcast(channel) == true {
+        Icon(glyph: .brandYoutube, size: size).accessibilityLabel("YouTube")
       }
     }
     .fixedSize()

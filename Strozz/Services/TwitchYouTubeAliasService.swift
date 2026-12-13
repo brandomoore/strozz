@@ -22,19 +22,16 @@ final class TwitchYouTubeAliasService {
   /// Parameter-free GET — no viewer data is ever sent.
   private static let remoteURL = URL(
     string: "https://raw.githubusercontent.com/brandomoore/strozz/data/twitch-youtube-aliases.json")!
-  private static let bundledResource = "TwitchYouTubeAliases"
-  private static let cacheFileName = "TwitchYouTubeAliases.cache.json"
+  private nonisolated static let bundledResource = "TwitchYouTubeAliases"
+  private nonisolated static let cacheFileName = "TwitchYouTubeAliases.cache.json"
   private static let etagDefaultsKey = PersistenceKey.twitchYouTubeAliasETag
   private static let lastFetchDefaultsKey = PersistenceKey.twitchYouTubeAliasLastFetch
   /// Don't re-check the remote more than once a day; the mapping changes slowly.
   private static let minFetchInterval: TimeInterval = 24 * 3600
 
   /// Lowercased Twitch login -> YouTube channel ID (case preserved).
-  private(set) var aliases: [String: String]
-
-  init() {
-    aliases = Self.loadCached() ?? Self.loadBundled() ?? [:]
-  }
+  private(set) var aliases: [String: String] = [:]
+  private var loadedLocal = false
 
   /// The YouTube channel ID for a streamer's Twitch login, or nil when there's
   /// no known mapping (the caller then renders Twitch-only).
@@ -46,6 +43,11 @@ final class TwitchYouTubeAliasService {
   /// Conditionally refreshes from the remote (throttled, ETag-aware). Falls back
   /// silently to whatever is already loaded on any failure.
   func refreshIfNeeded() async {
+    if !loadedLocal {
+      let cached = await Self.localAliases()
+      guard !Task.isCancelled else { return }
+      if !loadedLocal { aliases = cached; loadedLocal = true }
+    }
     let defaults = UserDefaults.standard
     if let last = defaults.object(forKey: Self.lastFetchDefaultsKey) as? Date,
       Date().timeIntervalSince(last) < Self.minFetchInterval {
@@ -65,9 +67,7 @@ final class TwitchYouTubeAliasService {
     defaults.set(Date(), forKey: Self.lastFetchDefaultsKey)
 
     guard http.statusCode == 200 else { return }  // 304 -> keep current table
-    guard let decoded = Self.decode(data), !decoded.isEmpty else { return }
-
-    Self.writeCache(data)
+    guard let decoded = await Self.cache(data), !Task.isCancelled else { return }
     if let etag = http.value(forHTTPHeaderField: "ETag") {
       defaults.set(etag, forKey: Self.etagDefaultsKey)
     }
@@ -80,7 +80,11 @@ final class TwitchYouTubeAliasService {
     let map: [String: String]
   }
 
-  private static func decode(_ data: Data) -> [String: String]? {
+  private nonisolated static func localAliases() async -> [String: String] {
+    loadCached() ?? loadBundled() ?? [:]
+  }
+
+  private nonisolated static func decode(_ data: Data) -> [String: String]? {
     guard let document = try? TwitchAPIClient.sharedDecoder.decode(Document.self, from: data) else { return nil }
     var result: [String: String] = [:]
     for (rawKey, rawValue) in document.map {
@@ -93,19 +97,19 @@ final class TwitchYouTubeAliasService {
     return result.isEmpty ? nil : result
   }
 
-  private static func loadBundled() -> [String: String]? {
+  private nonisolated static func loadBundled() -> [String: String]? {
     guard let url = Bundle.main.url(forResource: bundledResource, withExtension: "json"),
       let data = try? Data(contentsOf: url)
     else { return nil }
     return decode(data)
   }
 
-  private static func loadCached() -> [String: String]? {
+  private nonisolated static func loadCached() -> [String: String]? {
     guard let url = cacheURL, let data = try? Data(contentsOf: url) else { return nil }
     return decode(data)
   }
 
-  private static var cacheURL: URL? {
+  private nonisolated static var cacheURL: URL? {
     guard
       let dir = try? FileManager.default.url(
         for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -113,8 +117,9 @@ final class TwitchYouTubeAliasService {
     return dir.appendingPathComponent(cacheFileName)
   }
 
-  private static func writeCache(_ data: Data) {
-    guard let url = cacheURL else { return }
-    try? data.write(to: url, options: .atomic)
+  private nonisolated static func cache(_ data: Data) async -> [String: String]? {
+    guard let decoded = decode(data), !Task.isCancelled else { return nil }
+    if let url = cacheURL { try? data.write(to: url, options: .atomic) }
+    return decoded
   }
 }

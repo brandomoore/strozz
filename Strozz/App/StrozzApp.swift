@@ -50,6 +50,7 @@ struct StrozzApp: App {
         #endif
       }
         .environment(environment)
+        .environment(environment.cardViewers)
         #if DEBUG
         .onAppear { AppEnvironment.playbackTestEnvironment = environment }
         .task { await TwitchCloudProbe.runIfRequested() }

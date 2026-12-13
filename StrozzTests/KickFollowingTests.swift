@@ -299,6 +299,10 @@ final class KickFollowingTests: XCTestCase {
     await suggested.refresh(twitch: [twitch("xqc")])
     XCTAssertEqual(suggested.mergedRecommendations([twitch("xqc")]).count, 1)
     XCTAssertEqual(suggested.mergedRecommendations([twitch("xqc")]).first?.combinedViewerCount, 30)
+    let directory = [kick("standalone").followedChannel, twitch("xqc")]
+    let ranked = suggested.mergedRecommendations(directory, includeNew: false)
+    XCTAssertEqual(ranked.map(\.channelKey), ["kick:standalone", "xqc"])
+    XCTAssertEqual(ranked.last?.combinedViewerCount, 30)
   }
 
   func testIdentityDiscoveryPrioritizesFollowCandidatesWithoutAssumingIdentity() async throws {
@@ -406,6 +410,25 @@ final class KickFollowingTests: XCTestCase {
     XCTAssertTrue(discovery.links.isEmpty)
     XCTAssertTrue(discovery.recommended.isEmpty)
     XCTAssertNil(discovery.lastUpdatedAt)
+  }
+
+  func testRosterReadinessDoesNotWaitForCreatorDiscovery() async throws {
+    let store = KickFollowingStore(database: KickFollowingTestDatabase(), defaults: defaults())
+    try await store.publish(.init(account: imported().account, follows: [follow("one")]), interactive: true)
+    let started = expectation(description: "Optional identity lookup")
+    var resume: CheckedContinuation<CreatorLiveSources, Never>?
+    let source = kick("one")
+    let discovery = KickDiscoveryService(follows: store, load: { _ in source }, resolve: { _ in
+      await withCheckedContinuation { resume = $0; started.fulfill() }
+    }, knownLinks: [:])
+    XCTAssertTrue(discovery.awaitingInitialRoster)
+    let refresh = Task { await discovery.refresh(twitch: [twitch("other")]) }
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertFalse(discovery.awaitingInitialRoster)
+    XCTAssertEqual(discovery.directory.map(\.slug), ["one"])
+    XCTAssertNil(discovery.lastUpdatedAt)
+    resume?.resume(returning: CreatorLiveSources(root: .init(platform: .twitch, channel: "other")))
+    await refresh.value
   }
 
   func testUnifiedSearchKeepsSameNamedProvidersDistinct() async {

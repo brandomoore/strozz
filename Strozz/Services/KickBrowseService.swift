@@ -87,37 +87,34 @@ enum KickBrowseService {
 
   static func search(_ input: String,
                      load: @escaping KickPlaybackService.Loader = KickPlaybackService.defaultLoader) async throws -> SearchPage {
-    var result = try decodeSearch(await searchResponse(input, load: load))
-    let live = Array(result.channels.filter(\.isLive).prefix(6))
-    let details = await withTaskGroup(of: (String, KickChannel?).self) { group in
-      var iterator = live.makeIterator()
+    try decodeSearch(await searchResponse(input, load: load))
+  }
+
+  static func searchDetails(for channels: [FollowedChannel], load: @escaping KickPlaybackService.Loader,
+                            publish: @MainActor (KickChannel) -> Void) async -> Int {
+    await withTaskGroup(of: KickChannel?.self) { group in
+      var iterator = channels.makeIterator()
       func enqueue(_ channel: FollowedChannel) {
         group.addTask {
-          do { return (channel.channelKey, try await KickPlaybackService.channel(channel.login, load: load)) }
+          do { return try await KickPlaybackService.channel(channel.login, load: load) }
           catch {
             if !Task.isCancelled {
               Logger(subsystem: "com.thatcube.Strozz", category: "kick-search")
                 .warning("Search metadata failed: \((error as NSError).domain) \((error as NSError).code)")
             }
-            return (channel.channelKey, nil)
+            return nil
           }
         }
       }
       for _ in 0..<4 { if let channel = iterator.next() { enqueue(channel) } }
-      var values: [String: KickChannel] = [:]
-      for await (key, channel) in group {
+      var failures = 0
+      for await channel in group {
         if Task.isCancelled { group.cancelAll(); break }
-        if let channel { values[key] = channel }
+        if let channel { await publish(channel) } else { failures += 1 }
         if let next = iterator.next() { enqueue(next) }
       }
-      return values
+      return failures
     }
-    try Task.checkCancellation()
-    result.channels = result.channels.map { details[$0.channelKey]?.followedChannel ?? $0 }
-    if details.count != live.count {
-      result.warning = String(localized: "Some Kick channel details couldn't be refreshed.")
-    }
-    return result
   }
 
   static func searchCategories(_ input: String,

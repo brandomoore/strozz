@@ -42,13 +42,7 @@ final class AppEnvironment {
   let feedback = RecommendationFeedbackService()
   /// Streamer affinity signals for personalization.
   let affinity = StreamerAffinityService()
-  /// Twitch↔YouTube identity alias table for dual-platform streamers.
-  let youtubeAliases = TwitchYouTubeAliasService()
-  /// Public YouTube live snapshot used to merge YouTube presence into follows.
-  let youtubeLive = YouTubeLiveSnapshotService()
-  /// Anonymous watch-page scraper for live YouTube concurrent viewer counts,
-  /// used to fill in counts the public snapshot ships as `nil`.
-  let youtubeConcurrentViewers = YouTubeConcurrentViewersService()
+  let cardViewers: YouTubeConcurrentViewersService
   /// Active theme selection + palette resolution.
   let themeManager = ThemeManager()
   /// Night Shift warm-wash schedule + live tint.
@@ -60,6 +54,7 @@ final class AppEnvironment {
 
   init() {
     kickDiscovery = KickDiscoveryService(follows: kickFollows)
+    cardViewers = YouTubeConcurrentViewersService(kick: kickDiscovery)
     goLive.notificationSettings = goLiveSettings
   }
 }

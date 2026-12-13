@@ -80,7 +80,7 @@ struct SimilarChannelsEngine {
       let key = candidate.channelKey
       guard key != signals.login.lowercased() else { continue }
       guard !feedback.blockedLogins.contains(key) else { continue }
-      if let existing = byLogin[key], existing.viewers >= candidate.viewers { continue }
+      if let existing = byLogin[key], (existing.viewers ?? -1) >= (candidate.viewers ?? -1) { continue }
       byLogin[key] = candidate
     }
 
@@ -201,9 +201,9 @@ struct SimilarChannelsEngine {
   /// peers and downranks the few giant channels that top every category — the
   /// key to surfacing fresh, relevant recommendations.
   private static func tierSimilarity(_ candidate: CandidateStream, _ signals: ChannelSignals) -> Double {
-    guard let target = signals.viewerTier, target > 0 else { return 0.5 }
+    guard let target = signals.viewerTier, target > 0, let viewers = candidate.viewers else { return 0.5 }
     let a = log10(Double(target) + 1)
-    let b = log10(Double(max(candidate.viewers, 0)) + 1)
+    let b = log10(Double(max(viewers, 0)) + 1)
     // ~2 orders of magnitude apart -> ~0 similarity.
     return max(0, 1 - abs(a - b) / 2.0)
   }
@@ -316,7 +316,7 @@ struct SimilarChannelsEngine {
         title: node.title?.trimmingCharacters(in: .whitespaces) ?? "",
         gameName: node.game?.name?.trimmingCharacters(in: .whitespaces),
         gameDisplayName: node.game?.displayName?.trimmingCharacters(in: .whitespaces),
-        viewers: node.viewersCount ?? 0,
+        viewers: node.viewersCount,
         language: broadcaster.broadcastSettings?.language,
         tags: (node.freeformTags ?? []).compactMap { $0.name?.trimmingCharacters(in: .whitespaces) },
         thumbnailURL: node.previewImageURL.flatMap(URL.init(string:)),
@@ -334,7 +334,7 @@ struct SimilarChannelsEngine {
     let title: String
     let gameName: String?
     let gameDisplayName: String?
-    let viewers: Int
+    let viewers: Int?
     let language: String?
     let tags: [String]
     let thumbnailURL: URL?
@@ -362,7 +362,7 @@ struct SimilarChannelsEngine {
   private static func candidate(from channel: FollowedChannel) -> CandidateStream {
     CandidateStream(id: channel.id, login: channel.login, displayName: channel.displayName,
       title: channel.title, gameName: channel.gameName, gameDisplayName: channel.gameName,
-      viewers: channel.viewerCount ?? 0, language: channel.language, tags: [],
+      viewers: channel.viewerCount, language: channel.language, tags: [],
       thumbnailURL: channel.thumbnailURL, profileImageURL: channel.profileImageURL, original: channel)
   }
 

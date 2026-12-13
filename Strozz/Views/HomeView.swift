@@ -40,11 +40,6 @@ struct HomeView: View {
   private var watchHistory: WatchHistoryService { environment.watchHistory }
   private var feedback: RecommendationFeedbackService { environment.feedback }
   private var affinity: StreamerAffinityService { environment.affinity }
-  private var youtubeAliases: TwitchYouTubeAliasService { environment.youtubeAliases }
-  private var youtubeLive: YouTubeLiveSnapshotService { environment.youtubeLive }
-  private var youtubeConcurrentViewers: YouTubeConcurrentViewersService {
-    environment.youtubeConcurrentViewers
-  }
   private var themeManager: ThemeManager { environment.themeManager }
   private var goLive: GoLiveWatcher { environment.goLive }
   private var goLiveSettings: GoLiveNotificationSettings { environment.goLiveSettings }
@@ -77,6 +72,7 @@ struct HomeView: View {
   @State private var homeRefresh = HomeRefreshCoordinator()
   @State private var playbackReturnRefresh = PlaybackReturnRefreshCoordinator()
   @State private var kickRefreshRevision = 0
+  @State private var personalizedWaitingForRoster = false
   /// Mirrors `scenePhase` into `@State` so the long-lived idle watchdog reads a
   /// current value: its captured view copy can hold a stale `@Environment`.
   @State private var isForeground = true
@@ -176,6 +172,16 @@ struct HomeView: View {
       )) {
         Button("OK", role: .cancel) { multiview.notice = nil }
       } message: { Text(multiview.notice ?? "") }
+      .task(id: isForeground && !isPresentingPlayer, priority: .utility) {
+        if isForeground && !isPresentingPlayer { await environment.cardViewers.refreshCatalogWhileActive() }
+      }
+      .task(id: isForeground && !isPresentingPlayer && StreamPlatformPreferences.shared.selection.includesKick) {
+        guard isForeground, !isPresentingPlayer, StreamPlatformPreferences.shared.selection.includesKick else { return }
+        while !Task.isCancelled {
+          await environment.kickFollows.synchronize()
+          do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+      }
       .task(id: KickRefreshSignature(
         isBrowsing: isForeground && !isPresentingPlayer, revision: kickRefreshRevision,
         importedAt: environment.kickFollows.document?.importedAt
@@ -183,8 +189,6 @@ struct HomeView: View {
         guard isForeground, !isPresentingPlayer else { return }
         var force = true
         while !Task.isCancelled {
-          await environment.kickFollows.synchronize()
-          guard !Task.isCancelled else { return }
           kick.applyRoster()
           if force || kick.lastUpdatedAt == nil || canIdleAutoRefresh {
             await kick.refresh(twitch: follows.channels + recommendations.channels, force: force)
@@ -202,9 +206,16 @@ struct HomeView: View {
       .onChange(of: kick.directory) { _, _ in recomputeTopStreams() }
       .onChange(of: kick.links) { _, _ in recomputeTopStreams() }
       .onChange(of: kick.recommended) { _, _ in recomputeTopStreams() }
-      .onChange(of: kick.lastUpdatedAt) { old, new in
-        publishTopShelfSnapshot()
-        if old == nil, new != nil { Task { await refreshPersonalizedIfNeeded(force: true) } }
+      .onChange(of: kick.lastUpdatedAt) { _, _ in publishTopShelfSnapshot() }
+      .onChange(of: followingInitiallyLoading) { _, loading in
+        if !loading, personalizedWaitingForRoster,
+           !follows.isRefreshing || !followingRowChannels.isEmpty || !watchHistory.entries.isEmpty {
+          personalizedWaitingForRoster = false
+          Task { await refreshPersonalizedIfNeeded(force: true) }
+        }
+      }
+      .onChange(of: homeStreamsInitiallyLoading) { _, loading in
+        if !loading { requestFocusIfPossible(force: false) }
       }
   }
 
@@ -525,12 +536,10 @@ struct HomeView: View {
       ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: 72) {
           HomeFollowingSection(
-            channels: followingRowChannels,
+            channels: homeStreamsInitiallyLoading ? [] : followingRowChannels,
             rail: rail,
             style: railStyle,
-            isLoading: StreamPlatformPreferences.shared.selection.includesTwitch && !kick.isConnected
-              && (follows.isLoading || environment.accountSync.isRestoringAccount
-              || (follows.lastUpdatedAt == nil && follows.errorMessage == nil)),
+            isLoading: homeStreamsInitiallyLoading || follows.isLoading,
             isRestoringAccount: StreamPlatformPreferences.shared.selection.includesTwitch
               && environment.accountSync.isRestoringAccount && !kick.isConnected,
             isUsingDemoData: follows.isUsingDemoData && !kick.isConnected,
@@ -556,6 +565,7 @@ struct HomeView: View {
           }
           HomeRecommendedForYouSection(
             personalizedEnabled: personalizedEnabled,
+            waitingForRoster: homeStreamsInitiallyLoading,
             rail: rail,
             style: railStyle,
             onWatch: { selectedChannel = $0 },
@@ -564,7 +574,8 @@ struct HomeView: View {
             focusedItemID: $focusedItemID
           )
           HomeTopStreamsSection(
-            channels: StreamPlatformPreferences.shared.selection.filter(topStreams),
+            channels: homeStreamsInitiallyLoading ? [] : StreamPlatformPreferences.shared.selection.filter(topStreams),
+            waitingForRoster: homeStreamsInitiallyLoading,
             rail: rail,
             style: railStyle,
             onWatch: { selectedChannel = $0 },
@@ -596,8 +607,20 @@ struct HomeView: View {
 
   // MARK: - Following playback
 
+  private var followingInitiallyLoading: Bool {
+    kick.awaitingInitialRoster || (StreamPlatformPreferences.shared.selection.includesTwitch
+      && (auth.isAuthenticated || !kick.isConnected || environment.accountSync.isRestoringAccount)
+      && !follows.hasLoadedLiveRoster)
+  }
+
+  private var homeStreamsInitiallyLoading: Bool {
+    followingInitiallyLoading || !recommendations.hasLoadedStreams
+      || (personalizedEnabled && personalized.lastUpdatedAt == nil)
+  }
+
   private var followingRowChannels: [FollowedChannel] {
-    kick.mergedFollowing(
+    guard !followingInitiallyLoading else { return [] }
+    return kick.mergedFollowing(
       follows.isUsingDemoData && kick.isConnected ? [] : follows.channels, liveOnly: true)
   }
 
@@ -624,8 +647,7 @@ struct HomeView: View {
 
   private func recomputeTopStreams() {
     let blocked = feedback.blockedLogins
-    topStreams = KickUnifiedFeed.sortedByViewers(
-      kick.mergedRecommendations(recommendations.channels, blocked: blocked))
+    topStreams = kick.mergedRecommendations(recommendations.channels, blocked: blocked, includeNew: false)
   }
 
   private func channelRailMetrics(for availableWidth: CGFloat, trailingSafeArea: CGFloat = 0) -> ChannelRailMetrics {
@@ -663,7 +685,7 @@ struct HomeView: View {
   }
 
   private func requestFocusIfPossible(force: Bool) {
-    guard !isPresentingCover, selectedSidebarTab == .home else { return }
+    guard !homeStreamsInitiallyLoading, !isPresentingCover, selectedSidebarTab == .home else { return }
     guard let first = followingRowChannels.first else { return }
     if !force && (firstFocusRequested || focusedItemID != nil) { return }
 
@@ -773,7 +795,6 @@ struct HomeView: View {
     return Date().timeIntervalSince(interactionClock.lastInteractionAt) >= idleAutoRefreshDelay
   }
 
-  /// Keep metadata complete before building personalized recommendations.
   /// Manual/account refreshes still queue; restoration events belong to startup.
   private func refreshHomeSections(force: Bool) async {
     await homeRefresh.refresh {
@@ -781,60 +802,25 @@ struct HomeView: View {
     }
   }
 
-  /// Followed channels and (anonymous) recommendations are independent, so they
-  /// load concurrently. Personalized recommendations read `follows.channels`, so
-  /// they run only after the followed refresh resolves.
+  /// On first load, start personalization as soon as both live rosters are ready,
+  /// without waiting for the offline follow-category profile when we have seeds.
   private func runHomeRefreshChain(force: Bool) async {
-    async let followedDone: Void = refreshFollowedChannelsIfNeeded(force: force)
+    let waitingForFirstRoster = followingInitiallyLoading
+    if waitingForFirstRoster { personalizedWaitingForRoster = true }
     async let recommendationsDone: Void = refreshRecommendationsIfNeeded(force: force)
-    await followedDone
+    await refreshFollowedChannelsIfNeeded(force: force)
+    if !waitingForFirstRoster || personalizedWaitingForRoster {
+      personalizedWaitingForRoster = false
+      await refreshPersonalizedIfNeeded(force: force)
+    }
     await recommendationsDone
-    // Creator discovery must not hold up Twitch recommendations or initial focus.
     kickRefreshRevision &+= 1
-    await refreshPersonalizedIfNeeded(force: force)
   }
 
   private func refreshFollowedChannelsIfNeeded(force: Bool) async {
     guard force || shouldAutoRefreshFollowedChannels() else { return }
     await follows.refresh(using: auth)
-    await refreshYouTubePresence(force: force)
     publishTopShelfSnapshot()
-  }
-
-  /// Pulls the latest Twitch→YouTube alias table and live snapshot (both public,
-  /// parameter-free downloads) and merges any live YouTube presence into the
-  /// followed channels so dual-platform streamers render as one combined card.
-  private func refreshYouTubePresence(force: Bool = false) async {
-    await youtubeAliases.refreshIfNeeded()
-    await youtubeLive.refreshIfNeeded(force: force)
-    await enrichYouTubeViewerCounts(force: force)
-    follows.applyYouTubePresence(aliases: youtubeAliases, live: youtubeLive)
-  }
-
-  /// Fills in real "watching now" counts for channels the snapshot reports live
-  /// on YouTube but without a viewer number (the official feed the CI snapshot
-  /// uses frequently omits it). Scrapes the anonymous watch page per live video,
-  /// bounded/throttled by `YouTubeConcurrentViewersService`, then merges the
-  /// counts back into the shared snapshot so both the Home cards and the player
-  /// show the YouTube viewers in the combined total.
-  private func enrichYouTubeViewerCounts(force: Bool = false) async {
-    let liveVideos = youtubeLive.presences.values
-      .filter { $0.isLive }
-      .compactMap { presence -> (channelID: String, videoID: String)? in
-        guard let videoID = presence.videoID, !videoID.isEmpty else { return nil }
-        return (presence.channelID, videoID)
-      }
-    guard !liveVideos.isEmpty else { return }
-
-    await youtubeConcurrentViewers.refresh(videoIDs: liveVideos.map(\.videoID), force: force)
-
-    var countsByChannelID: [String: Int] = [:]
-    for entry in liveVideos {
-      if let count = youtubeConcurrentViewers.count(forVideoID: entry.videoID) {
-        countsByChannelID[entry.channelID] = count
-      }
-    }
-    youtubeLive.applyConcurrentViewerCounts(countsByChannelID)
   }
 
   private func refreshRecommendationsIfNeeded(force: Bool) async {
@@ -844,8 +830,12 @@ struct HomeView: View {
   }
 
   private func refreshPersonalizedIfNeeded(force: Bool) async {
+    guard !followingInitiallyLoading else {
+      personalizedWaitingForRoster = true
+      return
+    }
     guard force || shouldAutoRefreshPersonalized() else { return }
-    await affinity.refreshIfNeeded()
+    async let updatedAffinity: Void = affinity.refreshIfNeeded()
     await personalized.refresh(
       follows: kick.mergedFollowing(follows.isUsingDemoData ? [] : follows.channels),
       followedCategories: follows.isUsingDemoData || !StreamPlatformPreferences.shared.selection.includesTwitch
@@ -856,6 +846,7 @@ struct HomeView: View {
       feedback: feedback.snapshot,
       affinity: affinity.snapshot
     )
+    await updatedAffinity
   }
 
   /// Banishes a recommended channel: records the "Not interested" feedback,

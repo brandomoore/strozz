@@ -5,6 +5,7 @@ import SwiftUI
 /// `topStreams` list owned by `HomeView`.
 struct HomeTopStreamsSection: View {
   let channels: [FollowedChannel]
+  var waitingForRoster = false
   let rail: ChannelRailMetrics
   let style: HomeRailStyle
   let onWatch: (FollowedChannel) -> Void
@@ -33,7 +34,7 @@ struct HomeTopStreamsSection: View {
       if channels.isEmpty {
         HomeStreamRailPlaceholder(
           rail: rail, style: style,
-          isLoading: recommendations.isLoading || recommendations.lastUpdatedAt == nil,
+          isLoading: waitingForRoster || recommendations.isLoading || recommendations.lastUpdatedAt == nil,
           emptyMessage: "No top streams are available right now.")
       } else {
         HomeRailScrollView(rail: rail, style: style) {

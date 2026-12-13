@@ -19,6 +19,7 @@ struct KickChannel: Identifiable, Codable, Hashable, Sendable {
       title: title, gameName: category, viewerCount: viewerCount, thumbnailURL: thumbnailURL,
       profileImageURL: imageURL, isLive: isLive)
     channel.platform = .kick
+    channel.youtubeTarget = youtubeTarget
     return channel
   }
 }

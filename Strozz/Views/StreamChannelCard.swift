@@ -110,6 +110,8 @@ struct StreamChannelCard: View {
   var onNotInterested: ((FollowedChannel) -> Void)? = nil
 
   @Environment(\.themePalette) private var palette
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
+  private var viewerCount: Int? { viewers?.total(for: channel) ?? channel.combinedViewerCount }
   @Environment(\.glassDisabled) private var glassDisabled
   @Environment(\.multiviewLineup) private var multiviewLineup
   @Environment(\.streamPreviewsEnabled) private var streamPreviewsEnabled
@@ -164,6 +166,7 @@ struct StreamChannelCard: View {
       .accessibilityLabel(accessibilityLabel)
       .accessibilityValue(multiviewLineup?.contains(channel) == true ? "In multiview" : "")
       .accessibilityIdentifier("stream-card-\(channel.channelKey)")
+      .observingCardViewers(for: channel)
   }
 
   @ViewBuilder
@@ -258,6 +261,7 @@ struct StreamChannelCard: View {
     var parts: [String] = [channel.displayName]
     parts.append(channel.platform.title)
     if channel.platform != .kick, channel.kick != nil { parts.append("Kick") }
+    if viewers?.hasYouTubeSimulcast(channel) == true { parts.append("YouTube") }
     parts.append(channel.isLive ? "Live" : "Offline")
     if !channel.title.isEmpty {
       parts.append(channel.title)
@@ -265,7 +269,7 @@ struct StreamChannelCard: View {
     if !channel.gameName.isEmpty {
       parts.append(channel.gameName)
     }
-    if channel.isLive, let viewerCount = channel.combinedViewerCount {
+    if channel.isLive, let viewerCount {
       parts.append("\(viewerCount) watching")
     }
     return Text(parts.joined(separator: ", "))
@@ -303,7 +307,7 @@ struct StreamChannelCard: View {
         )
       }
       .overlay(alignment: .bottomLeading) {
-        LiveBadge(isLive: channel.isLive, viewerCount: channel.combinedViewerCount)
+        LiveBadge(isLive: channel.isLive, viewerCount: viewerCount)
           .padding(12)
       }
     .frame(width: layout.mediaWidth, height: layout.mediaHeight)

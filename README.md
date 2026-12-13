@@ -162,9 +162,12 @@ official OAuth follow scope; provider changes or access restrictions can require
 reconnecting or an app update.
 
 Confirmed Twitch/Kick creator links are merged into one card, with combined
-viewer counts when both streams are live. Matching usernames alone never merge
-accounts. Home's **Top streams** includes both global directories, ranked by
-combined viewers. Personalized recommendations include live Kick candidates
+viewer counts when both streams are live. Cards show the reported live audience
+before playback. A confirmed YouTube simulcast can add its audience later,
+without delaying or reordering the list. An unavailable count is not shown as
+zero. Matching usernames alone never merge accounts. Home's **Top streams**
+includes both global directories, ranked by their reported audience at refresh.
+Personalized recommendations include live Kick candidates
 from matching categories, using followed categories and device-local watch
 history. History and feedback use provider-qualified identities; an unrelated
 same-named account cannot inherit another platform's history or rejection.

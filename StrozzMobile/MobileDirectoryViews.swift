@@ -148,6 +148,7 @@ struct MobileSearchResults: View {
 
 struct MobileChannelSearchRow: View {
   let channel: FollowedChannel
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
 
   var body: some View {
     HStack(spacing: 12) {
@@ -171,13 +172,14 @@ struct MobileChannelSearchRow: View {
       if channel.isLive {
         VStack(alignment: .trailing, spacing: 2) {
           Text("LIVE").font(.caption2.bold())
-          if let count = channel.combinedViewerCount {
+          if let count = viewers?.total(for: channel) ?? channel.combinedViewerCount {
             Text(count, format: .number.notation(.compactName)).font(.caption.monospacedDigit())
           }
         }
       }
     }
     .frame(minHeight: 44)
+    .observingCardViewers(for: channel)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }
@@ -355,12 +357,14 @@ struct MobileChannelGrid: View {
 
 struct MobileChannelCard: View {
   let channel: FollowedChannel
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
   var preview: MobileHomePreview? = nil
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       MobileStreamArtwork(channelKey: channel.channelKey, thumbnailURL: channel.thumbnailURL,
-                          isLive: channel.isLive, viewerCount: channel.combinedViewerCount, preview: preview)
+                          isLive: channel.isLive, viewerCount: viewers?.total(for: channel) ?? channel.combinedViewerCount,
+                          preview: preview)
       HStack(alignment: .top, spacing: 10) {
         CachedAsyncImage(url: channel.profileImageURL) { image in
           image.resizable().scaledToFill()
@@ -381,6 +385,7 @@ struct MobileChannelCard: View {
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityValue(preview?.channel == channel.channelKey && preview?.isReady == true ? "Muted live preview" : "")
+    .observingCardViewers(for: channel)
   }
 }
 

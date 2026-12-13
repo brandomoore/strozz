@@ -7,9 +7,8 @@ import OSLog
 /// Owns the observable state that the UI binds to (the live "Following" rail,
 /// the full Following directory, the follow-category profile, plus loading and
 /// error flags) and the orchestration that decides *when* to fetch live data,
-/// show anonymous trending content, refresh expired tokens, or enrich with
-/// YouTube presence. The heavy lifting is delegated to focused, Foundation-only
-/// collaborators so this type stays a thin coordinator:
+/// show anonymous trending content, or refresh expired tokens. The heavy lifting
+/// is delegated to focused, Foundation-only collaborators:
 ///
 /// - `FollowedChannelsFetcher` — every Twitch Helix round-trip plus decode and
 ///   model mapping.
@@ -17,8 +16,6 @@ import OSLog
 ///   channels used as fallbacks.
 /// - `FollowedChannelsAvatarPrewarmer` — best-effort avatar image prewarming.
 ///
-/// The public surface (type name, observable properties, and the `refresh`,
-/// `loadDirectory`, and `applyYouTubePresence` methods) is unchanged.
 @MainActor
 @Observable
 final class FollowedChannelsService {
@@ -67,6 +64,7 @@ final class FollowedChannelsService {
     isUsingDemoData = false
     isLoading = false
     isRefreshing = false
+    hasLoadedLiveRoster = false
     isLoadingDirectory = false
     errorMessage = nil
     directoryErrorMessage = nil
@@ -93,6 +91,7 @@ final class FollowedChannelsService {
   private(set) var isLoading = false
   /// Includes category/profile enrichment after the visible rail has loaded.
   private(set) var isRefreshing = false
+  private(set) var hasLoadedLiveRoster = false
   private(set) var isUsingDemoData = false
   private(set) var errorMessage: String?
   /// Last successful refresh, never a failed attempt or cancelled request.
@@ -141,35 +140,6 @@ final class FollowedChannelsService {
     await liveRefresh
   }
 
-  /// Merges live YouTube presence into the current Twitch-followed channels and
-  /// directory so a dual-platform streamer shows as one card with both Twitch
-  /// and YouTube viewers. Called after `refresh`/`loadDirectory` from the view
-  /// layer, which owns the (downloaded, parameter-free) alias + snapshot
-  /// services. A streamer with no known YouTube mapping, or who isn't currently
-  /// live on YouTube, has its `youtube` presence cleared so stale data never
-  /// lingers.
-  func applyYouTubePresence(
-    aliases: TwitchYouTubeAliasService,
-    live: YouTubeLiveSnapshotService
-  ) {
-    func enrich(_ channel: FollowedChannel) -> FollowedChannel {
-      var updated = channel
-      if let channelID = aliases.youtubeChannelID(forTwitchLogin: channel.login),
-        let presence = live.presence(forChannelID: channelID),
-        presence.isLive {
-        updated.youtube = presence
-      } else {
-        updated.youtube = nil
-      }
-      return updated
-    }
-
-    channels = channels.map(enrich)
-    if !directory.isEmpty {
-      directory = directory.map(enrich)
-    }
-  }
-
   func refresh(using auth: TwitchAuthSession) async {
     guard !Task.isCancelled else { return }
     guard StreamPlatformPreferences.shared.selection.includesTwitch else {
@@ -191,6 +161,7 @@ final class FollowedChannelsService {
       if refreshID == request {
         isLoading = false
         isRefreshing = false
+        if !Task.isCancelled { hasLoadedLiveRoster = true }
       }
     }
     func isCurrent() -> Bool {
@@ -271,6 +242,7 @@ final class FollowedChannelsService {
       isUsingDemoData = false
       lastUpdatedAt = Date()
       isLoading = false
+      hasLoadedLiveRoster = true
       await refreshFollowedCategories(clientID: clientID, accessToken: auth.accessToken ?? initialAccessToken,
         userID: userID, isCurrent: isCurrent)
     } catch {

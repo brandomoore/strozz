@@ -24,16 +24,7 @@ extension PlayerView {
     let login = activeChannel.isEmpty ? channel : activeChannel
     guard !login.isEmpty else { return nil }
 
-    let followedPresence = environment.follows.channels
-      .first(where: { $0.login.caseInsensitiveCompare(login) == .orderedSame })?.youtube
-    guard let channelID = followedPresence?.channelID
-      ?? environment.youtubeAliases.youtubeChannelID(forTwitchLogin: login)
-    else { return nil }
-
-    let snapshot = environment.youtubeLive.presence(forChannelID: channelID)
-    let isLive = snapshot?.isLive ?? followedPresence?.isLive ?? false
-    guard isLive else { return nil }
-    return snapshot?.viewerCount ?? followedPresence?.viewerCount
+    return environment.cardViewers.youtubeCount(forTwitchLogin: login)
   }
 
   var videoColumn: some View {

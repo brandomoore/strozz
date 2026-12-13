@@ -91,6 +91,7 @@ enum KickUnifiedFeed {
       title: channel.title, category: channel.gameName, viewerCount: channel.viewerCount,
       isLive: channel.isLive, chatroomID: nil, imageURL: channel.profileImageURL)
     source.thumbnailURL = channel.thumbnailURL
+    source.youtubeTarget = channel.youtubeTarget
     return source
   }
 
@@ -119,6 +120,14 @@ final class KickDiscoveryService {
   private(set) var directory: [KickChannel] = []
   private(set) var recommended: [KickChannel] = []
   private(set) var links: [String: String] = [:]
+  private(set) var youtubeTargets: [String: String] = [:]
+  private(set) var rosterUpdatedAt: Date?
+  var awaitingInitialRoster: Bool {
+    guard StreamPlatformPreferences.shared.selection.includesKick else { return false }
+    if follows.document == nil { return !follows.hasLoaded }
+    return isConnected && follows.document?.follows.isEmpty == false
+      && (loadedConnection != follows.document?.connectionID || rosterUpdatedAt == nil)
+  }
   private var storedErrorMessage: String?
   private(set) var errorMessage: String? {
     get { StreamPlatformPreferences.shared.selection.includesKick ? storedErrorMessage : nil }
@@ -152,6 +161,8 @@ final class KickDiscoveryService {
     loadedRoster = []
     directory = []
     recommended = []
+    youtubeTargets = [:]
+    rosterUpdatedAt = nil
     resetLinks()
     nextLinkAttempt = [:]
     errorMessage = nil
@@ -176,6 +187,7 @@ final class KickDiscoveryService {
     if loadedRoster != (document?.follows ?? []) {
       epoch = UUID()
       isRefreshing = false
+      if loadedRoster.isEmpty { rosterUpdatedAt = nil }
       lastUpdatedAt = nil
       loadedRoster = document?.follows ?? []
     }
@@ -241,6 +253,7 @@ final class KickDiscoveryService {
       let root = PlatformLiveTarget(platform: .twitch, channel: channel.login)
       if let saved = CreatorLiveSession.savedSources(for: root) {
         links[channel.login.lowercased()] = saved.kick
+        youtubeTargets[channel.channelKey] = saved.youtube
         nextLinkAttempt[channel.login.lowercased()] = .distantFuture
       } else if let known = knownLinks[channel.login.lowercased()] {
         links[channel.login.lowercased()] = known
@@ -253,7 +266,12 @@ final class KickDiscoveryService {
     guard epoch == request, !Task.isCancelled,
           StreamPlatformPreferences.shared.selection == selection else { return }
     let previous = Dictionary((directory + recommended).map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
-    directory = roster.map { loaded.channels[$0.slug] ?? previous[$0.slug] ?? $0.channel }
+    let updatedDirectory = roster.map { loaded.channels[$0.slug] ?? previous[$0.slug] ?? $0.channel }
+    if lastUpdatedAt == nil || directory.filter(\.isLive).map(\.slug) != updatedDirectory.filter(\.isLive).map(\.slug) {
+      rosterUpdatedAt = Date()
+    }
+    directory = updatedDirectory
+    for channel in directory { youtubeTargets["kick:\(channel.slug)"] = channel.youtubeTarget }
     errorMessage = loaded.failures == 0 ? nil
       : String(localized: "Some Kick channels couldn't be refreshed. Showing their last known status.")
 
@@ -267,27 +285,30 @@ final class KickDiscoveryService {
     }.prefix(24)
     let resolve = self.resolve
     let logger = Self.logger
-    await withTaskGroup(of: (String, String?, Bool).self) { group in
+    await withTaskGroup(of: (String, CreatorLiveSources?).self) { group in
       var iterator = missing.makeIterator()
       func enqueue(_ channel: FollowedChannel) {
         group.addTask {
           do {
             let sources = try await resolve(.init(platform: .twitch, channel: channel.login))
-            return (channel.login.lowercased(), sources.kick, true)
+            return (channel.channelKey, sources)
           } catch {
             if !(error is CancellationError) {
               logger.warning("Kick creator link unavailable: \((error as NSError).domain) \((error as NSError).code)")
             }
-            return (channel.login.lowercased(), nil, false)
+            return (channel.channelKey, nil)
           }
         }
       }
       for _ in 0..<4 { if let channel = iterator.next() { enqueue(channel) } }
-      for await (login, slug, succeeded) in group {
+      for await (login, sources) in group {
         guard epoch == request, !Task.isCancelled,
               StreamPlatformPreferences.shared.selection == selection else { group.cancelAll(); break }
-        nextLinkAttempt[login] = Date().addingTimeInterval(succeeded ? 86_400 : 300)
-        if succeeded { links[login] = slug }
+        nextLinkAttempt[login] = Date().addingTimeInterval(sources != nil ? 86_400 : 300)
+        if let sources {
+          links[login] = sources.kick
+          youtubeTargets[login] = sources.youtube
+        }
         if let channel = iterator.next() { enqueue(channel) }
       }
     }
@@ -302,6 +323,7 @@ final class KickDiscoveryService {
     guard epoch == request, !Task.isCancelled,
           StreamPlatformPreferences.shared.selection == selection else { return }
     recommended = suggested.sorted().compactMap { suggestions.channels[$0] ?? previous[$0] }.filter(\.isLive)
+    for channel in recommended { youtubeTargets["kick:\(channel.slug)"] = channel.youtubeTarget }
     let failures = loaded.failures + suggestions.failures
     errorMessage = failures == 0 ? nil
       : String(localized: "Some Kick channels couldn't be refreshed. Showing their last known status.")

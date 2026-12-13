@@ -1,5 +1,4 @@
-import Foundation
-import Observation
+import SwiftUI
 
 /// Resolves the *live concurrent viewer* count ("watching now") for a YouTube
 /// live broadcast from its public watch page, so a dual-platform streamer's Home
@@ -16,84 +15,129 @@ import Observation
 /// and scales to any number of users (mirroring the existing anonymous watch-page
 /// routes in `AltSourceService`/`ChatService+YouTube`).
 ///
-/// **Bounded by design:** only the handful of tracked streamers who are *live on
-/// YouTube right now* are ever fetched, capped at `maxVideos`, run at most
-/// `maxConcurrency` at a time, and each video's count is cached and re-fetched no
-/// more often than `minRefreshInterval`. The enrichment runs as part of the
-/// existing throttled presence refresh, never per card render.
+/// Visible cards share bounded, throttled lookups. A confirmed channel link
+/// can be checked even when the public live catalog doesn't cover that creator.
 @MainActor
 @Observable
 final class YouTubeConcurrentViewersService {
-  /// Live video ID -> most recently scraped concurrent viewer count.
-  private(set) var counts: [String: Int] = [:]
+  enum Target: Hashable, Sendable {
+    case video(String), channel(String)
+  }
 
-  /// Hard cap on how many live videos we scrape per refresh.
-  private static let maxVideos = 60
-  /// Concurrent watch-page fetches in flight.
+  private let aliases = TwitchYouTubeAliasService()
+  private let live = YouTubeLiveSnapshotService()
+  private let kick: KickDiscoveryService
+  private let fetch: @Sendable (Target) async -> Int?
+  private var counts: [Target: Int] = [:]
+  @ObservationIgnored private var lastFetched: [Target: Date] = [:]
+  @ObservationIgnored private var observers: [Target: Int] = [:]
+  @ObservationIgnored private var requests: [Target: Task<Void, Never>] = [:]
   private static let maxConcurrency = 6
-  /// Don't re-scrape the same video more often than this.
   private static let minRefreshInterval: TimeInterval = 90
   private nonisolated static let userAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
-  /// When each video's count was last fetched, to honor `minRefreshInterval`.
-  private var lastFetched: [String: Date] = [:]
-
-  /// The cached concurrent viewer count for a live video ID, if known.
-  func count(forVideoID videoID: String) -> Int? { counts[videoID] }
-
-  /// Scrapes concurrent viewers for the given live video IDs, skipping any
-  /// fetched within `minRefreshInterval` (unless `force`). Bounded in volume and
-  /// concurrency; silently keeps prior values on any failure so a transient
-  /// network hiccup never wipes a card's YouTube count.
-  func refresh(videoIDs: [String], force: Bool = false) async {
-    let now = Date()
-    var seen = Set<String>()
-    let unique = videoIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
-    let targets = unique
-      .filter { id in
-        force || lastFetched[id].map { now.timeIntervalSince($0) >= Self.minRefreshInterval } ?? true
-      }
-      .prefix(Self.maxVideos)
-    guard !targets.isEmpty else {
-      pruneStale(keeping: Set(unique))
-      return
-    }
-
-    let resolved = await withTaskGroup(of: (String, Int?).self) { group in
-      var collected: [(String, Int?)] = []
-      var iterator = targets.makeIterator()
-      var inFlight = 0
-
-      func enqueueNext() {
-        guard let id = iterator.next() else { return }
-        inFlight += 1
-        group.addTask { (id, await Self.fetchConcurrentViewers(videoID: id)) }
-      }
-
-      for _ in 0..<min(Self.maxConcurrency, targets.count) { enqueueNext() }
-      while inFlight > 0 {
-        if let pair = await group.next() {
-          collected.append(pair)
-          inFlight -= 1
-          enqueueNext()
-        }
-      }
-      return collected
-    }
-
-    for (id, count) in resolved {
-      lastFetched[id] = now
-      if let count { counts[id] = count }
-    }
-    // Drop counts for videos no longer reported live so stale numbers can't
-    // linger across refreshes.
-    pruneStale(keeping: Set(unique))
+  init(kick: KickDiscoveryService, fetch: @escaping @Sendable (Target) async -> Int? = lookup) {
+    self.kick = kick
+    self.fetch = fetch
   }
 
-  private func pruneStale(keeping live: Set<String>) {
-    counts = counts.filter { live.contains($0.key) }
-    lastFetched = lastFetched.filter { live.contains($0.key) }
+  func refreshCatalogWhileActive() async {
+    while !Task.isCancelled {
+      async let aliasesReady: Void = aliases.refreshIfNeeded()
+      async let snapshotReady: Void = live.refreshIfNeeded()
+      _ = await (aliasesReady, snapshotReady)
+      do { try await Task.sleep(for: .seconds(120)) } catch { return }
+    }
+  }
+
+  private func source(for channel: FollowedChannel) -> (lookup: Target?, known: Int?, live: Bool) {
+    guard channel.isLive else { return (nil, nil, false) }
+    let linked: String?
+    switch channel.platform {
+    case .twitch:
+      linked = twitchTarget(channel.login) ?? channel.kick?.youtubeTarget
+    case .kick: linked = channel.youtubeTarget ?? kick.youtubeTargets[channel.channelKey]
+    case .youtube: linked = channel.login
+    }
+    if channel.platform == .youtube, let count = channel.viewerCount { return (nil, count, true) }
+    return source(linked: linked, attached: channel.youtube)
+  }
+
+  private func twitchTarget(_ login: String) -> String? {
+    aliases.youtubeChannelID(forTwitchLogin: login) ?? kick.youtubeTargets[login.lowercased()]
+  }
+
+  private func source(linked: String?, attached: YouTubePresence?) -> (lookup: Target?, known: Int?, live: Bool) {
+    let presence = (attached?.channelID ?? linked).flatMap(live.presence(forChannelID:)) ?? attached
+    if let presence, presence.isLive {
+      if let number = presence.viewerCount { return (nil, number, true) }
+      if let video = presence.videoID { return (.video(video), nil, true) }
+    }
+    return (linked.flatMap(CreatorSourceResolver.youtubeTarget).map(Target.channel), nil, presence?.isLive == true)
+  }
+
+  func target(for channel: FollowedChannel) -> Target? { source(for: channel).lookup }
+
+  func hasYouTubeSimulcast(_ channel: FollowedChannel) -> Bool {
+    guard channel.platform != .youtube else { return false }
+    let source = source(for: channel)
+    return source.live || source.lookup.flatMap { counts[$0] } != nil
+  }
+
+  func youtubeCount(forTwitchLogin login: String) -> Int? {
+    let source = source(linked: twitchTarget(login), attached: nil)
+    return source.known ?? source.lookup.flatMap { counts[$0] }
+  }
+
+  func total(for channel: FollowedChannel) -> Int? {
+    let source = source(for: channel)
+    guard let youtube = source.known ?? source.lookup.flatMap({ counts[$0] }) else { return channel.combinedViewerCount }
+    return youtube + channel.livePlatformViewerCounts.filter { $0.platform != .youtube }.reduce(0) { $0 + $1.count }
+  }
+
+  func observe(_ target: Target) async {
+    observers[target, default: 0] += 1
+    defer {
+      observers[target, default: 1] -= 1
+      if observers[target] == 0 {
+        observers[target] = nil
+        requests[target]?.cancel()
+      }
+    }
+    while !Task.isCancelled {
+      scheduleVisible()
+      do { try await Task.sleep(for: .seconds(Self.minRefreshInterval)) } catch { return }
+    }
+  }
+
+  private func scheduleVisible() {
+    let cutoff = Date().addingTimeInterval(-Self.minRefreshInterval)
+    for (target, date) in lastFetched where date < cutoff && observers[target] == nil {
+      lastFetched[target] = nil
+      counts[target] = nil
+    }
+    for target in observers.keys where requests[target] == nil && (lastFetched[target] ?? .distantPast) <= cutoff {
+      guard requests.count < Self.maxConcurrency else { break }
+      requests[target] = Task(priority: .utility) {
+        let value = await fetch(target)
+        if !Task.isCancelled {
+          lastFetched[target] = Date()
+          counts[target] = value
+        }
+        requests[target] = nil
+        scheduleVisible()
+      }
+    }
+  }
+
+  private nonisolated static func lookup(_ target: Target) async -> Int? {
+    switch target {
+    case .video(let id): return await fetchConcurrentViewers(videoID: id)
+    case .channel(let channel):
+      guard let id = try? await AltSourceService.resolveLiveVideoID(from: channel), !Task.isCancelled else { return nil }
+      return await fetchConcurrentViewers(videoID: id)
+    }
   }
 
   // MARK: - Watch-page scrape
@@ -122,9 +166,10 @@ final class YouTubeConcurrentViewersService {
   nonisolated static func concurrentViewers(inWatchHTML html: String) -> Int? {
     guard firstMatch(in: html, pattern: "\"isLiveNow\":true") != nil else { return nil }
     if let raw = firstMatch(in: html, pattern: "\"originalViewCount\":\"([0-9]+)\""),
-      let value = Int(raw), value > 0 {
+      let value = Int(raw) {
       return value
     }
+
     // Fallback: the localized "N watching now" run if the machine field moves.
     if let raw = firstMatch(
       in: html, pattern: "\"runs\":\\[\\{\"text\":\"([0-9,]+)\"\\},\\{\"text\":\" watching now\""),
@@ -143,5 +188,24 @@ final class YouTubeConcurrentViewersService {
     let group = match.numberOfRanges > 1 ? match.range(at: 1) : match.range
     guard let resolved = Range(group, in: text) else { return nil }
     return String(text[resolved])
+  }
+}
+
+extension View {
+  func observingCardViewers(for channel: FollowedChannel) -> some View {
+    modifier(CardViewerObservation(channel: channel))
+  }
+}
+
+private struct CardViewerObservation: ViewModifier {
+  let channel: FollowedChannel
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
+  @Environment(\.scenePhase) private var phase
+
+  func body(content: Content) -> some View {
+    let target = phase == .active ? viewers?.target(for: channel) : nil
+    content.task(id: target, priority: .utility) {
+      if let target { await viewers?.observe(target) }
+    }
   }
 }
