@@ -100,8 +100,9 @@ The feature list below describes the Apple TV app. See
   iPad list confirmed Stream Together participants, such as "Burn + willneff."
   Names refresh while the page is active; channel identity, follows, and playback
   still belong to the channel you opened.
-- **Stable loading rows.** Home and Browse use card-sized skeletons while their
-  first results load. Existing cards stay visible during refresh, and Home's
+- **Stable loading rows.** Home and Browse use card-sized placeholders while
+  loading. Home fetches live feeds in parallel and shows the first rows together.
+  Existing cards stay visible during refresh, and Home's
   horizontal rails keep their space even when a result is empty.
 - **Recommendations you control.** Optional personalized picks built from
   on-device watch history and your followed categories — or anonymous trending

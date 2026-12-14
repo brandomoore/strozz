@@ -14,34 +14,45 @@ enum KickUnifiedFeed {
                               links: [String: String]) -> [FollowedChannel] {
     let order = Dictionary(original.enumerated().map { ($0.element.channelKey, $0.offset) },
                            uniquingKeysWith: min)
-    func position(_ channel: FollowedChannel) -> Int {
-      identityKeys(for: channel, links: links).compactMap { order[$0] }.min() ?? Int.max
-    }
-    return merged.sorted {
-      let first = position($0), second = position($1)
-      return first == second ? $0.channelKey < $1.channelKey : first < second
-    }
+    let identities = Identities(links)
+    return merged.indices.map { index in
+      let position = identities.keys(for: merged[index]).compactMap { order[$0] }.min() ?? Int.max
+      return (index: index, position: position)
+    }.sorted {
+      $0.position == $1.position
+        ? merged[$0.index].channelKey < merged[$1.index].channelKey : $0.position < $1.position
+    }.map { merged[$0.index] }
   }
 
-  static func identityKeys(for channel: FollowedChannel, links: [String: String]) -> Set<String> {
-    var keys: Set<String> = [channel.channelKey]
-    let slug = channel.platform == .kick ? channel.login.lowercased()
-      : channel.kick?.slug ?? links[channel.login.lowercased()]
-    if let slug {
-      let owners = links.filter { $0.value == slug }.keys
-      if owners.count == 1, let owner = owners.first {
-        keys.formUnion([owner, "kick:\(slug)"])
+  struct Identities {
+    private let links: [String: String]
+    private let uniqueOwners: [String: String]
+
+    init(_ links: [String: String]) {
+      self.links = links
+      uniqueOwners = Dictionary(grouping: links, by: \.value).compactMapValues {
+        $0.count == 1 ? $0.first?.key : nil
       }
     }
-    return keys
+
+    func keys(for channel: FollowedChannel) -> Set<String> {
+      var keys: Set<String> = [channel.channelKey]
+      let slug = channel.platform == .kick ? channel.login.lowercased()
+        : channel.kick?.slug ?? links[channel.login.lowercased()]
+      if let slug, let owner = uniqueOwners[slug] {
+        keys.formUnion([owner, "kick:\(slug)"])
+      }
+      return keys
+    }
   }
 
   @MainActor
   static func confirmedLinks(for twitch: [FollowedChannel]) -> [String: String] {
     var links = KickAliasService().aliases
+    let savedLinks = CreatorLiveSession.SavedLinks()
     for channel in twitch where channel.platform != .youtube {
       let login = channel.login.lowercased()
-      if let saved = CreatorLiveSession.savedSources(for: .init(platform: channel.platform, channel: login)),
+      if let saved = savedLinks.sources(for: .init(platform: channel.platform, channel: login)),
          let owner = saved.twitch {
         links[owner] = saved.kick
       }
@@ -171,10 +182,24 @@ final class KickDiscoveryService {
   }
 
   private func resetLinks() {
-    links = knownLinks
+    let savedLinks = CreatorLiveSession.SavedLinks()
+    var updated = knownLinks
     for login in knownLinks.keys {
       let root = PlatformLiveTarget(platform: .twitch, channel: login)
-      if let saved = CreatorLiveSession.savedSources(for: root) { links[login] = saved.kick }
+      if let saved = savedLinks.sources(for: root) { updated[login] = saved.kick }
+    }
+    links = updated
+  }
+
+  private func updateSources(_ sources: CreatorLiveSources, login: String) {
+    if links[login] != sources.kick { links[login] = sources.kick }
+    if youtubeTargets[login] != sources.youtube { youtubeTargets[login] = sources.youtube }
+  }
+
+  private func updateYouTubeTargets(_ channels: [KickChannel]) {
+    for channel in channels {
+      let key = "kick:\(channel.slug)"
+      if youtubeTargets[key] != channel.youtubeTarget { youtubeTargets[key] = channel.youtubeTarget }
     }
   }
 
@@ -184,15 +209,15 @@ final class KickDiscoveryService {
       accountChanged()
       loadedConnection = document?.connectionID
     }
-    if loadedRoster != (document?.follows ?? []) {
-      epoch = UUID()
-      isRefreshing = false
-      if loadedRoster.isEmpty { rosterUpdatedAt = nil }
-      lastUpdatedAt = nil
-      loadedRoster = document?.follows ?? []
-    }
+    let roster = document?.follows ?? []
+    guard loadedRoster != roster else { return }
+    epoch = UUID()
+    isRefreshing = false
+    if loadedRoster.isEmpty { rosterUpdatedAt = nil }
+    lastUpdatedAt = nil
+    loadedRoster = roster
     let previous = Dictionary(directory.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
-    directory = (document?.follows ?? []).map { previous[$0.slug] ?? $0.channel }
+    directory = roster.map { previous[$0.slug] ?? $0.channel }
   }
 
   func mergedFollowing(_ twitch: [FollowedChannel], liveOnly: Bool = false) -> [FollowedChannel] {
@@ -202,8 +227,9 @@ final class KickDiscoveryService {
       .filter { !liveOnly || $0.isLive }
       .sorted {
         if $0.isLive != $1.isLive { return $0.isLive }
-        if $0.isLive, $0.combinedViewerCount != $1.combinedViewerCount {
-          return ($0.combinedViewerCount ?? 0) > ($1.combinedViewerCount ?? 0)
+        if $0.isLive {
+          let first = $0.combinedViewerCount, second = $1.combinedViewerCount
+          if first != second { return (first ?? 0) > (second ?? 0) }
         }
         return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
       }
@@ -215,17 +241,15 @@ final class KickDiscoveryService {
     let candidates = (includeNew ? recommended : recommended + directory)
       .filter { $0.isLive && (includeNew || counterparts.contains($0.slug)) }
     let selection = StreamPlatformPreferences.shared.selection
-    let merged = KickUnifiedFeed.merge(twitch: selection.filter(twitch),
+    var merged = KickUnifiedFeed.merge(twitch: selection.filter(twitch),
       kick: selection.includesKick ? candidates : [], links: links)
-      .filter { Self.isAllowed($0, blocked: blocked, links: links) }
+    if !blocked.isEmpty {
+      let identities = KickUnifiedFeed.Identities(links)
+      merged.removeAll { !identities.keys(for: $0).isDisjoint(with: blocked) }
+    }
     if !includeNew { return KickUnifiedFeed.preservingOrder(of: twitch, merged: merged, links: links) }
     return KickUnifiedFeed.interleave(
       merged.filter { $0.platform != .kick }, merged.filter { $0.platform == .kick })
-  }
-
-  private static func isAllowed(_ channel: FollowedChannel, blocked: Set<String>,
-                                links: [String: String]) -> Bool {
-    KickUnifiedFeed.identityKeys(for: channel, links: links).isDisjoint(with: blocked)
   }
 
   func refresh(twitch: [FollowedChannel], force: Bool = false, preservingRecommendations: Bool = false) async {
@@ -243,20 +267,20 @@ final class KickDiscoveryService {
     let rosterSlugs = Set(roster.map(\.slug))
     var seen = Set<String>()
     let candidates = twitch.filter {
-      StreamPlatformPreferences.shared.selection.includesTwitch
+      selection.includesTwitch
         && $0.platform == .twitch && seen.insert($0.login.lowercased()).inserted
     }
 
     // Reuse explicit links already saved by Stream Source before doing any
     // background identity discovery. Spread uncached profile reads over refreshes.
+    let savedLinks = CreatorLiveSession.SavedLinks()
     for channel in candidates {
       let root = PlatformLiveTarget(platform: .twitch, channel: channel.login)
-      if let saved = CreatorLiveSession.savedSources(for: root) {
-        links[channel.login.lowercased()] = saved.kick
-        youtubeTargets[channel.channelKey] = saved.youtube
+      if let saved = savedLinks.sources(for: root) {
+        updateSources(saved, login: channel.channelKey)
         nextLinkAttempt[channel.login.lowercased()] = .distantFuture
       } else if let known = knownLinks[channel.login.lowercased()] {
-        links[channel.login.lowercased()] = known
+        if links[channel.channelKey] != known { links[channel.channelKey] = known }
         nextLinkAttempt[channel.login.lowercased()] = .distantFuture
       }
     }
@@ -270,8 +294,8 @@ final class KickDiscoveryService {
     if lastUpdatedAt == nil || directory.filter(\.isLive).map(\.slug) != updatedDirectory.filter(\.isLive).map(\.slug) {
       rosterUpdatedAt = Date()
     }
-    directory = updatedDirectory
-    for channel in directory { youtubeTargets["kick:\(channel.slug)"] = channel.youtubeTarget }
+    if directory != updatedDirectory { directory = updatedDirectory }
+    updateYouTubeTargets(directory)
     errorMessage = loaded.failures == 0 ? nil
       : String(localized: "Some Kick channels couldn't be refreshed. Showing their last known status.")
 
@@ -305,10 +329,7 @@ final class KickDiscoveryService {
         guard epoch == request, !Task.isCancelled,
               StreamPlatformPreferences.shared.selection == selection else { group.cancelAll(); break }
         nextLinkAttempt[login] = Date().addingTimeInterval(sources != nil ? 86_400 : 300)
-        if let sources {
-          links[login] = sources.kick
-          youtubeTargets[login] = sources.youtube
-        }
+        if let sources { updateSources(sources, login: login) }
         if let channel = iterator.next() { enqueue(channel) }
       }
     }
@@ -322,8 +343,9 @@ final class KickDiscoveryService {
     }
     guard epoch == request, !Task.isCancelled,
           StreamPlatformPreferences.shared.selection == selection else { return }
-    recommended = suggested.sorted().compactMap { suggestions.channels[$0] ?? previous[$0] }.filter(\.isLive)
-    for channel in recommended { youtubeTargets["kick:\(channel.slug)"] = channel.youtubeTarget }
+    let updatedRecommendations = suggested.sorted().compactMap { suggestions.channels[$0] ?? previous[$0] }.filter(\.isLive)
+    if recommended != updatedRecommendations { recommended = updatedRecommendations }
+    updateYouTubeTargets(recommended)
     let failures = loaded.failures + suggestions.failures
     errorMessage = failures == 0 ? nil
       : String(localized: "Some Kick channels couldn't be refreshed. Showing their last known status.")

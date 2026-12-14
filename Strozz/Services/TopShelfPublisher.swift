@@ -26,8 +26,8 @@ enum TopShelfPublisher {
         let recommended = StreamPlatformPreferences.shared.selection.filter(recommended)
         var sections: [TopShelfSnapshot.Section] = []
 
-        let links = KickUnifiedFeed.confirmedLinks(for: followed + recommended)
-        let primaryItems = makeItems(from: followed.filter(\.isLive), links: links)
+        let identities = KickUnifiedFeed.Identities(KickUnifiedFeed.confirmedLinks(for: followed + recommended))
+        let primaryItems = makeItems(from: followed.filter(\.isLive), identities: identities)
         if !primaryItems.isEmpty {
             sections.append(
                 TopShelfSnapshot.Section(
@@ -41,8 +41,8 @@ enum TopShelfPublisher {
         // Avoid duplicating channels already shown in the primary section.
         let primaryLogins = Set(primaryItems.map(\.identityKey))
         let recommendedItems = makeItems(from: recommended.filter {
-            $0.isLive && KickUnifiedFeed.identityKeys(for: $0, links: links).isDisjoint(with: primaryLogins)
-        }, links: links)
+            $0.isLive && identities.keys(for: $0).isDisjoint(with: primaryLogins)
+        }, identities: identities)
         if !recommendedItems.isEmpty {
             sections.append(
                 TopShelfSnapshot.Section(
@@ -75,7 +75,7 @@ enum TopShelfPublisher {
         TVTopShelfContentProvider.topShelfContentDidChange()
     }
 
-    private static func makeItems(from channels: [FollowedChannel], links: [String: String]) -> [TopShelfSnapshot.Item] {
+    private static func makeItems(from channels: [FollowedChannel], identities: KickUnifiedFeed.Identities) -> [TopShelfSnapshot.Item] {
         func item(_ channel: FollowedChannel, creatorKey: String?) -> TopShelfSnapshot.Item {
             TopShelfSnapshot.Item(
                 id: channel.channelKey,
@@ -90,7 +90,7 @@ enum TopShelfPublisher {
             )
         }
         let sources = channels.flatMap { channel -> [TopShelfSnapshot.Item] in
-            let keys = KickUnifiedFeed.identityKeys(for: channel, links: links)
+            let keys = identities.keys(for: channel)
             let creatorKey = keys.count > 1 ? keys.first { !$0.hasPrefix("kick:") } : nil
             var result = [item(channel, creatorKey: creatorKey)]
             if channel.platform == .twitch, let kick = channel.kick, kick.isLive,

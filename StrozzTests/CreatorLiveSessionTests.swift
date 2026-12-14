@@ -181,6 +181,27 @@ final class CreatorLiveSessionTests: XCTestCase {
     XCTAssertEqual(session.sources, before)
   }
 
+  func testSavedLinksPreferExactRootsRejectAmbiguousPeersAndReloadEdits() throws {
+    let suite = "CreatorLiveSessionTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var first = CreatorLiveSources(root: twitch)
+    first.set(kick)
+    first.set(youtube)
+    var second = CreatorLiveSources(root: kick)
+    second.twitch = "other"
+    second.set(youtube)
+    let key = "creatorLinkedChannels.v1"
+    defaults.set(try JSONEncoder().encode([first, second]), forKey: key)
+    let links = CreatorLiveSession.SavedLinks(defaults: defaults)
+    XCTAssertEqual(links.sources(for: kick)?.twitch, "other")
+    XCTAssertNil(links.sources(for: youtube))
+    XCTAssertNil(links.sources(for: .init(platform: .kick, channel: twitch.channel)))
+    defaults.set(try JSONEncoder().encode([first]), forKey: key)
+    XCTAssertEqual(links.sources(for: kick)?.twitch, "other")
+    XCTAssertEqual(CreatorLiveSession.SavedLinks(defaults: defaults).sources(for: kick)?.twitch, "creator")
+  }
+
   func testManualLinksRestoreWhenEnteringThroughPeer() throws {
     let suite = "CreatorLiveSessionTests.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

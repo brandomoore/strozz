@@ -51,7 +51,8 @@ extension StreamPlatforms {
   func includes(_ platform: LivePlatform) -> Bool { includes(platform.rawValue) }
 
   func filter(_ channels: [FollowedChannel]) -> [FollowedChannel] {
-    channels.compactMap { channel in
+    if self == .both, !channels.contains(where: \.hasUnsupportedLiveProtection) { return channels }
+    return channels.compactMap { channel in
       if !includes(channel.platform) || channel.hasUnsupportedLiveProtection {
         guard channel.platform == .twitch, includesKick, let kick = channel.kick else { return nil }
         var counterpart = kick.followedChannel

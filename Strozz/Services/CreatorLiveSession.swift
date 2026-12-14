@@ -257,7 +257,7 @@ final class CreatorLiveSession {
   func start(_ root: PlatformLiveTarget) {
     if sources?.contains(root) == true { return }
     stop()
-    let saved = Self.savedSources(for: root, defaults: defaults)
+    let saved = SavedLinks(defaults: defaults).sources(for: root)
     sources = saved ?? CreatorLiveSources(root: root)
     videoTarget = root
     suspended = false
@@ -561,21 +561,43 @@ final class CreatorLiveSession {
     return .unknown
   }
 
-  static func savedSources(for root: PlatformLiveTarget, defaults: UserDefaults? = .standard) -> CreatorLiveSources? {
-    guard let data = defaults?.data(forKey: Self.savedLinksKey) else { return nil }
-    do {
-      let saved = try JSONDecoder().decode([CreatorLiveSources].self, from: data)
-      let matches = saved.filter { $0.contains(root) }
+  /// One snapshot per feed pass, so edits are picked up on the next pass without
+  /// reading and decoding the entire link history for each card.
+  @MainActor
+  struct SavedLinks {
+    private var byTarget: [String: [CreatorLiveSources]] = [:]
+
+    init(defaults: UserDefaults? = .standard) {
+      guard let data = defaults?.data(forKey: CreatorLiveSession.savedLinksKey) else { return }
+      do {
+        for entry in try JSONDecoder().decode([CreatorLiveSources].self, from: data) {
+          for target in entry.targets {
+            byTarget[Self.key(target), default: []].append(entry)
+          }
+        }
+      } catch {
+        CreatorLiveSession.logger.error("Saved creator links invalid: \((error as NSError).domain) \((error as NSError).code)")
+      }
+    }
+
+    private static func key(_ target: PlatformLiveTarget) -> String {
+      "\(target.platform.rawValue):\(CreatorLiveSources.key(target))"
+    }
+
+    func sources(for root: PlatformLiveTarget) -> CreatorLiveSources? {
+      guard let matches = byTarget[Self.key(root)] else { return nil }
       let exact = matches.filter { $0.root == root }
       guard let selected = exact.count == 1 ? exact.first : matches.count == 1 ? matches.first : nil else { return nil }
-      var result = CreatorLiveSources(root: root)
-      for target in selected.targets {
-        result.set(try PlatformLiveTarget.validated(platform: target.platform, input: target.channel))
+      do {
+        var result = CreatorLiveSources(root: root)
+        for target in selected.targets {
+          result.set(try PlatformLiveTarget.validated(platform: target.platform, input: target.channel))
+        }
+        return result
+      } catch {
+        CreatorLiveSession.logger.error("Saved creator links invalid: \((error as NSError).domain) \((error as NSError).code)")
+        return nil
       }
-      return result
-    } catch {
-      Self.logger.error("Saved creator links invalid: \((error as NSError).domain) \((error as NSError).code)")
-      return nil
     }
   }
 

@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 
 #if os(tvOS)
@@ -361,6 +362,26 @@ final class KickFollowingTests: XCTestCase {
     await discovery.refresh(twitch: [])
     XCTAssertTrue(try XCTUnwrap(discovery.directory.first).isLive)
     XCTAssertNotNil(discovery.errorMessage)
+  }
+
+  func testUnchangedRosterAndEmptyDiscoveryDoNotInvalidateHomeRows() async throws {
+    let store = KickFollowingStore(database: KickFollowingTestDatabase(), defaults: defaults())
+    try await store.publish(.init(account: imported().account, follows: [follow("one")]), interactive: true)
+    let source = kick("one")
+    let discovery = KickDiscoveryService(follows: store, load: { _ in source },
+      resolve: { CreatorLiveSources(root: $0) }, knownLinks: [:])
+    await discovery.refresh(twitch: [])
+    withObservationTracking {
+      _ = discovery.directory
+      _ = discovery.recommended
+      _ = discovery.links
+      _ = discovery.youtubeTargets
+    } onChange: {
+      XCTFail("Identical cards should not trigger another Home projection")
+    }
+    discovery.applyRoster()
+    await discovery.refresh(twitch: [twitch("unlinked")], force: true)
+    XCTAssertEqual(discovery.directory, [source])
   }
 
   func testFollowLivenessLoadsBeforeIdentityDiscoveryAndLimitsConcurrency() async throws {

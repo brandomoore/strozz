@@ -111,9 +111,9 @@ final class KickContentTests: XCTestCase {
   func testConfirmedCreatorFeedbackKeysIncludeBothProvidersButNotSameNamedStrangers() {
     let channel = KickChannel(slug: "same", displayName: "Same", title: "", category: "",
       viewerCount: nil, isLive: true, chatroomID: nil, imageURL: nil).followedChannel
-    XCTAssertEqual(KickUnifiedFeed.identityKeys(for: channel, links: [:]), ["kick:same"])
-    XCTAssertEqual(KickUnifiedFeed.identityKeys(for: channel, links: ["creator": "same"]), ["creator", "kick:same"])
-    XCTAssertEqual(KickUnifiedFeed.identityKeys(for: channel, links: ["one": "same", "two": "same"]), ["kick:same"])
+    XCTAssertEqual(KickUnifiedFeed.Identities([:]).keys(for: channel), ["kick:same"])
+    XCTAssertEqual(KickUnifiedFeed.Identities(["creator": "same"]).keys(for: channel), ["creator", "kick:same"])
+    XCTAssertEqual(KickUnifiedFeed.Identities(["one": "same", "two": "same"]).keys(for: channel), ["kick:same"])
   }
 
   func testMixedHistoryAndRecommendationsCannotReintroduceCostreamDuplicate() {

@@ -21,6 +21,7 @@ final class KickAliasService {
   private static let remoteURL = URL(
     string: "https://raw.githubusercontent.com/brandomoore/strozz/data/kick-aliases.json")!
   private static let bundledResource = "KickAliases"
+  private static let bundledAliases = loadBundled() ?? [:]
   private static let cacheFileName = "KickAliases.cache.json"
   private static let etagDefaultsKey = PersistenceKey.kickAliasETag
   private static let lastFetchDefaultsKey = PersistenceKey.kickAliasLastFetch
@@ -31,7 +32,7 @@ final class KickAliasService {
   private(set) var aliases: [String: String]
 
   init() {
-    aliases = (Self.loadBundled() ?? [:]).merging(Self.loadCached() ?? [:]) { _, cached in cached }
+    aliases = Self.bundledAliases.merging(Self.loadCached() ?? [:]) { _, cached in cached }
   }
 
   /// The Kick slug for a confirmed creator link, or nil when no link is known.
@@ -69,7 +70,7 @@ final class KickAliasService {
     if let etag = http.value(forHTTPHeaderField: "ETag") {
       defaults.set(etag, forKey: Self.etagDefaultsKey)
     }
-    aliases = (Self.loadBundled() ?? [:]).merging(decoded) { _, remote in remote }
+    aliases = Self.bundledAliases.merging(decoded) { _, remote in remote }
   }
 
   // MARK: - Loading

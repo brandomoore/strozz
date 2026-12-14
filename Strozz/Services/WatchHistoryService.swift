@@ -38,6 +38,7 @@ final class WatchHistoryService {
   private static let recencyHalfLife: TimeInterval = 14 * 24 * 3600
 
   private var storedEntries: [WatchHistoryEntry] = []
+  private(set) var revision = 0
   var entries: [WatchHistoryEntry] {
     storedEntries.filter { StreamPlatformPreferences.shared.selection.includes($0.platform) }
   }
@@ -140,6 +141,7 @@ final class WatchHistoryService {
     label: "com.thatcube.Strozz.watchHistory.persist", qos: .utility)
 
   private func persist() {
+    revision &+= 1
     let snapshot = storedEntries
     let key = storageKey
     Self.persistQueue.async {

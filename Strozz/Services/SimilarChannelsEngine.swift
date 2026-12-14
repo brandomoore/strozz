@@ -106,9 +106,10 @@ struct SimilarChannelsEngine {
   @MainActor
   private static func mergedCreators(_ channels: [FollowedChannel], excluding: Set<String>) -> [FollowedChannel] {
     let links = KickUnifiedFeed.confirmedLinks(for: channels)
+    let identities = KickUnifiedFeed.Identities(links)
     let merged = KickUnifiedFeed.mergeDirectory(twitch: channels.filter { $0.platform == .twitch },
       kick: channels.filter { $0.platform == .kick }, links: links)
-      .filter { KickUnifiedFeed.identityKeys(for: $0, links: links).isDisjoint(with: excluding) }
+      .filter { identities.keys(for: $0).isDisjoint(with: excluding) }
     return StreamPlatformPreferences.shared.selection.filter(
       KickUnifiedFeed.preservingOrder(of: channels, merged: merged, links: links))
   }

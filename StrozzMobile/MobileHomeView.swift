@@ -108,10 +108,19 @@ struct MobileHomeView: View {
   private var personalFeed: Bool {
     personalizedEnabled && (twitchAuthenticated || kick.isConnected || !history.entries.isEmpty)
   }
-  private var personalizationID: String {
-    "\(auth.userID ?? "")|\(follows.lastUpdatedAt?.timeIntervalSinceReferenceDate ?? 0)|\(personalizedEnabled)|"
-      + "\(shortcutsLoading)|\(kick.rosterUpdatedAt?.timeIntervalSinceReferenceDate ?? 0)|\(StreamPlatformPreferences.shared.selection.rawValue)|"
-      + history.entries.map { "\($0.channelKey):\($0.watchCount)" }.joined(separator: ",")
+  private struct PersonalizationID: Equatable {
+    let account: String?
+    let following: Date?
+    let enabled: Bool
+    let loading: Bool
+    let kickRoster: Date?
+    let selection: StreamPlatforms
+    let historyRevision: Int
+  }
+  private var personalizationID: PersonalizationID {
+    PersonalizationID(account: auth.userID, following: follows.lastUpdatedAt, enabled: personalizedEnabled,
+      loading: shortcutsLoading, kickRoster: kick.rosterUpdatedAt,
+      selection: StreamPlatformPreferences.shared.selection, historyRevision: history.revision)
   }
   private var allLiveFollows: [FollowedChannel] {
     kick.mergedFollowing(
@@ -120,9 +129,8 @@ struct MobileHomeView: View {
   }
   private var visibleFollows: [FollowedChannel] {
     guard !shortcutsLoading else { return [] }
-    return allLiveFollows.filter { channel in category.map {
-        $0.matches(channel.gameName)
-      } ?? true }
+    guard let category else { return allLiveFollows }
+    return allLiveFollows.filter { category.matches($0.gameName) }
   }
   private var shortcutsLoading: Bool {
     kick.awaitingInitialRoster || restoringTwitch
@@ -133,10 +141,8 @@ struct MobileHomeView: View {
     let base = personalFeed ? personalChannels
       : category == nil ? recommendations.channels : KickUnifiedFeed.sortedByViewers(categoryStreams.categoryStreams)
     let merged = kick.mergedRecommendations(base, includeNew: false)
-    return merged
-      .filter { channel in
-      category.map { $0.matches(channel.gameName) } ?? true
-    }
+    guard let category else { return merged }
+    return merged.filter { category.matches($0.gameName) }
   }
 
   private var homeStreamsInitiallyLoading: Bool {
@@ -149,7 +155,8 @@ struct MobileHomeView: View {
   }
 
   var body: some View {
-    let shortcutChannels = homeStreamsInitiallyLoading ? [] : visibleFollows
+    let shortcutChannels = feed == .live && showsFollowedShortcuts && !homeStreamsInitiallyLoading
+      ? visibleFollows : []
     let shortcutRows = MobileFollowedShortcutCount.rows(
       visibleCount: shortcutChannels.count, isLoading: homeStreamsInitiallyLoading,
       cachedCount: followedSkeletonCount, accessibilitySize: typeSize.isAccessibilitySize)
@@ -255,8 +262,7 @@ struct MobileHomeView: View {
           if feed == .following {
             if twitchAuthenticated { await follows.loadDirectory(using: auth, force: true) }
           } else {
-            await refreshLive()
-            if twitchAuthenticated { await follows.refresh(using: auth) }
+            await refreshLiveAndFollows()
           }
           await kickSynced
           await kick.refresh(twitch: (feed == .following ? follows.directory : follows.channels)
@@ -314,7 +320,7 @@ struct MobileHomeView: View {
     }
     .task(id: returnRefresh?.thumbnailRevision) {
       guard hasAppeared else { hasAppeared = true; return }
-      await refreshAfterReturn()
+      await refreshLiveAndFollows()
     }
     .task(id: liveCategoryID) {
       if feed == .live, !personalFeed, let category {
@@ -333,21 +339,28 @@ struct MobileHomeView: View {
     }) { MobileVODPlayerView(selection: $0) }
   }
 
-  private func refreshAfterReturn() async {
+  private func refreshLiveAndFollows() async {
+    let previous = personalizationID
+    async let discovery: Void = refreshDiscovery()
     if twitchAuthenticated {
       await follows.refresh(using: auth)
+      guard !Task.isCancelled else { return }
       if feed == .following { await follows.loadDirectory(using: auth, force: true) }
     }
-    guard !Task.isCancelled else { return }
-    await refreshLive()
+    // A changed roster already restarts the personalization task. Retry directly
+    // only when there was no new input (including a failed Twitch refresh).
+    if !Task.isCancelled, personalFeed, previous == personalizationID { await refreshPersonalized() }
+    await discovery
   }
 
   private func refreshLive() async {
-    if personalFeed {
-      await recommendations.refresh()
-      await refreshPersonalized()
-    }
-    else if let category { await categoryStreams.loadStreams(for: category, filter: .all) }
+    async let discovery: Void = refreshDiscovery()
+    if personalFeed { await refreshPersonalized() }
+    await discovery
+  }
+
+  private func refreshDiscovery() async {
+    if !personalFeed, let category { await categoryStreams.loadStreams(for: category, filter: .all) }
     else { await recommendations.refresh() }
   }
 

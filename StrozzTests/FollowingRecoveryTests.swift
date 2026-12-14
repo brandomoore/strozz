@@ -211,6 +211,25 @@ final class FollowingRecoveryTests: XCTestCase {
     XCTAssertTrue(service.channels.isEmpty)
   }
 
+  func testProtectionRunsWhileAvatarsArePendingAndPublishesOneCompleteRoster() async {
+    let auth = auth()
+    let loader = FollowingLoader()
+    loader.heldPath = "/helix/users"
+    let avatars = expectation(description: "Avatar request pending")
+    let protection = expectation(description: "Protection lookup started")
+    loader.onHeld = { avatars.fulfill() }
+    loader.onProtection = { protection.fulfill() }
+    let service = FollowedChannelsService(loadData: { try await loader.load($0) })
+    let request = Task { await service.refresh(using: auth) }
+    await fulfillment(of: [avatars, protection], timeout: 2)
+    XCTAssertFalse(service.hasLoadedLiveRoster)
+    XCTAssertTrue(service.channels.isEmpty)
+    loader.finish(0, json: #"{"data":[{"id":"channel","profile_image_url":"https://example.test/avatar"}]}"#)
+    await request.value
+    XCTAssertTrue(service.hasLoadedLiveRoster)
+    XCTAssertEqual(service.channels.first?.profileImageURL?.lastPathComponent, "avatar")
+  }
+
   func testVisibleFollowingFinishesBeforeCategoryEnrichment() async {
     for path in ["/helix/channels/followed", "/helix/channels"] {
       let auth = auth()
@@ -394,6 +413,7 @@ private final class FollowingLoader {
   var heldPath: String?
   var rejectedAccessToken: String?
   var onHeld: (() -> Void)?
+  var onProtection: (() -> Void)?
   var paths: [String] = []
   var followBody = FollowingLoader.follows
   private var nextID = 0
@@ -406,6 +426,13 @@ private final class FollowingLoader {
 
   func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
     let url = try XCTUnwrap(request.url)
+    // Only the trending query should trigger the anonymous-feed hold and assertions.
+    if url.path == "/gql", let body = request.httpBody,
+       String(decoding: body, as: UTF8.self).contains("query StreamProtection(") {
+      onProtection?()
+      return (Data(#"{"data":{"users":[{"login":"followed","stream":{"isEncrypted":false}}]}}"#.utf8),
+        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
     paths.append(url.path)
     if url.path == heldPath {
       let id = nextID

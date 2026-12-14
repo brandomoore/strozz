@@ -8,11 +8,7 @@ import Foundation
 /// `demoChannels` list as the last-resort fallback. Pure data — it never
 /// touches observable state or UI; the service decides when to use it and owns
 /// any user-facing error messaging.
-///
-/// `@MainActor` only to preserve the exact isolation these helpers had on the
-/// `@MainActor` service. Foundation-only so it can back a future iOS target.
-@MainActor
-struct FollowedChannelsDemoProvider {
+struct FollowedChannelsDemoProvider: Sendable {
   var loadData: NetworkClient.DataLoader = { try await NetworkClient.api.data(for: $0) }
 
   /// Fetches top live streams anonymously from Twitch GraphQL.

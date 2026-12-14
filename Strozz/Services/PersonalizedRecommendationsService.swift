@@ -107,11 +107,11 @@ final class PersonalizedRecommendationsService {
 
     // Lead with affinity picks (capped so they don't swamp the rail), then fill
     // with category-based peers, de-duplicating by login and dropping excludes.
-    let links = KickUnifiedFeed.confirmedLinks(for: follows + picks + recommended)
+    let identities = KickUnifiedFeed.Identities(KickUnifiedFeed.confirmedLinks(for: follows + picks + recommended))
     var seen = exclude
     var merged: [FollowedChannel] = []
     for channel in picks.prefix(Self.maxAffinityPicks) + recommended {
-      let keys = KickUnifiedFeed.identityKeys(for: channel, links: links)
+      let keys = identities.keys(for: channel)
       guard keys.isDisjoint(with: seen) else { continue }
       seen.formUnion(keys)
       merged.append(channel)

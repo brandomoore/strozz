@@ -10,35 +10,15 @@ import OSLog
 /// (`fetchChannelCategoryCounts`). It is a pure data layer — it never touches
 /// observable state, demo data, or UI; the service composes it and owns
 /// orchestration, error messaging, and publishing.
-///
-/// `@MainActor` only to preserve the exact isolation the methods had when they
-/// lived on the `@MainActor` service, so scheduling/ordering is unchanged.
-/// Foundation-only so it can back a future iOS target.
-@MainActor
-struct FollowedChannelsFetcher {
+struct FollowedChannelsFetcher: Sendable {
   var loadData: NetworkClient.DataLoader = { try await NetworkClient.api.data(for: $0) }
 
   func fetchLiveFollowedChannels(clientID: String, accessToken: String, userID: String)
     async throws -> [FollowedChannel]
   {
-    let channels = try await fetchLiveChannels(clientID: clientID, accessToken: accessToken, userID: userID)
-    return try await applyingProtection(to: channels)
-  }
-
-  private func fetchLiveChannels(clientID: String, accessToken: String, userID: String)
-    async throws -> [FollowedChannel]
-  {
     do {
-      let followed = try await fetchFollowedStreamsDirect(
+      return try await fetchLiveChannelsDirect(
         clientID: clientID, accessToken: accessToken, userID: userID)
-      let profileImagesByUserID = try await fetchProfileImagesByUserID(
-        clientID: clientID,
-        accessToken: accessToken,
-        userIDs: followed.map(\.userID)
-      )
-      return followed.map { stream in
-        mapStream(stream, profileImageURL: profileImagesByUserID[stream.userID])
-      }
     } catch let error as TwitchHelixRequestError {
       guard error.status == 404 else {
         throw error
@@ -66,12 +46,13 @@ struct FollowedChannelsFetcher {
         let liveByBroadcasterID = try await liveByBroadcasterIDTask
         let profileImagesByUserID = try await profileImagesByUserIDTask
 
-        return follows.compactMap { followed in
+        let channels = follows.compactMap { followed -> FollowedChannel? in
           guard let stream = liveByBroadcasterID[followed.broadcasterID] else {
             return nil
           }
           return mapStream(stream, profileImageURL: profileImagesByUserID[followed.broadcasterID])
         }
+        return try await applyingProtection(to: channels)
       } catch let fallbackError as TwitchHelixRequestError {
         // Some clients/tokens occasionally fail for /channels/followed but
         // still allow resolving the current user via /users.
@@ -85,19 +66,11 @@ struct FollowedChannelsFetcher {
           throw fallbackError
         }
 
-        let followed = try await fetchFollowedStreamsDirect(
+        return try await fetchLiveChannelsDirect(
           clientID: clientID,
           accessToken: accessToken,
           userID: resolvedUserID
         )
-        let profileImagesByUserID = try await fetchProfileImagesByUserID(
-          clientID: clientID,
-          accessToken: accessToken,
-          userIDs: followed.map(\.userID)
-        )
-        return followed.map { stream in
-          mapStream(stream, profileImageURL: profileImagesByUserID[stream.userID])
-        }
       }
     }
   }
@@ -160,19 +133,23 @@ struct FollowedChannelsFetcher {
   }
 
   private func applyingProtection(to channels: [FollowedChannel]) async throws -> [FollowedChannel] {
+    let encrypted = try await encryptedLogins(channels.filter(\.isLive).map(\.login))
+    return channels.map {
+      var channel = $0
+      channel.isEncrypted = channel.isLive && encrypted.contains(channel.login.lowercased())
+      return channel
+    }
+  }
+
+  private func encryptedLogins(_ logins: [String]) async throws -> Set<String> {
     do {
-      let encrypted = try await TwitchStreamProtection.encryptedLogins(
-        channels.filter(\.isLive).map(\.login), clientID: TwitchConfig.webPublicClientID, load: loadData)
-      return channels.map {
-        var channel = $0
-        channel.isEncrypted = channel.isLive && encrypted.contains(channel.login.lowercased())
-        return channel
-      }
+      return try await TwitchStreamProtection.encryptedLogins(
+        logins, clientID: TwitchConfig.webPublicClientID, load: loadData)
     } catch {
       try Task.checkCancellation()
       Logger(subsystem: "com.thatcube.Strozz", category: "following")
         .warning("Stream protection metadata unavailable: \((error as NSError).domain) \((error as NSError).code)")
-      return channels
+      return []
     }
   }
 
@@ -380,8 +357,8 @@ struct FollowedChannelsFetcher {
     return first.id
   }
 
-  private func fetchFollowedStreamsDirect(clientID: String, accessToken: String, userID: String)
-    async throws -> [HelixStream]
+  private func fetchLiveChannelsDirect(clientID: String, accessToken: String, userID: String)
+    async throws -> [FollowedChannel]
   {
     var components = URLComponents(string: "https://api.twitch.tv/helix/streams/followed")!
     components.queryItems = [
@@ -398,7 +375,17 @@ struct FollowedChannelsFetcher {
       throw makeHelixError(context: "loading followed streams", status: status, data: data)
     }
 
-    return try TwitchAPIClient.decode(FollowedStreamsEnvelope.self, from: data).data
+    let streams = try TwitchAPIClient.decode(FollowedStreamsEnvelope.self, from: data).data
+    try Task.checkCancellation()
+    async let protection = encryptedLogins(streams.filter { $0.type == "live" }.map(\.userLogin))
+    let images = try await fetchProfileImagesByUserID(
+      clientID: clientID, accessToken: accessToken, userIDs: streams.map(\.userID))
+    let encrypted = try await protection
+    return streams.map { stream in
+      var channel = mapStream(stream, profileImageURL: images[stream.userID])
+      channel.isEncrypted = channel.isLive && encrypted.contains(channel.login.lowercased())
+      return channel
+    }
   }
 
   private func fetchLiveStreamsByBroadcasterID(

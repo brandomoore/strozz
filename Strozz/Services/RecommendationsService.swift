@@ -23,6 +23,7 @@ final class RecommendationsService {
     }
     private(set) var lastUpdatedAt: Date?
     private let browse: BrowseService
+    private let avatarPrewarmer = FollowedChannelsAvatarPrewarmer()
     private var refreshID = UUID()
     private var language: String?
 
@@ -55,31 +56,12 @@ final class RecommendationsService {
               StreamPlatformPreferences.shared.selection == selection else { return }
         channels = KickUnifiedFeed.sortedByViewers(browse.categoryStreams)
         loadedSelection = selection
+        avatarPrewarmer.prewarm(channels)
         await games
         guard !Task.isCancelled, refreshID == request,
               StreamPlatformPreferences.shared.selection == selection else { return }
         let failures = [browse.streamsErrorMessage, browse.categoryErrorMessage].compactMap { $0 }
         errorMessage = failures.isEmpty ? nil : Array(Set(failures)).sorted().joined(separator: "\n")
-        prewarmStaticArtwork(channels: channels, categories: categories)
-    }
-
-    /// Warm the decoded-image cache for the *static* artwork the recommendation
-    /// rails show — channel avatars and category box art — so those tiles paint
-    /// instantly as the Home screen scrolls instead of decoding on the fly. Live
-    /// stream preview thumbnails (`FollowedChannel.thumbnailURL`) are deliberately
-    /// never prewarmed: they must always reflect the current moment. Best-effort
-    /// and low priority; `CachedAsyncImage` still loads on demand if the user
-    /// scrolls before the warm pass finishes.
-    private func prewarmStaticArtwork(channels: [FollowedChannel], categories: [TwitchCategory]) {
-        let urls = channels.compactMap(\.profileImageURL)
-            + categories.compactMap(\.boxArtURL)
-        guard !urls.isEmpty else { return }
-        Task(priority: .utility) {
-            for url in urls {
-                if Task.isCancelled { return }
-                await ImageMemoryCache.shared.prewarm(url)
-            }
-        }
     }
 
     // MARK: - GQL: Recommended Channels (top live streams)
@@ -90,7 +72,7 @@ final class RecommendationsService {
     /// requires an integrity token the anonymous public client can't mint — so
     /// this is the full ranked page for the chosen language. "Top streams" then
     /// only hides channels the viewer marked "Not interested".
-    static func fetchRecommendedChannels(limit: Int,
+    nonisolated static func fetchRecommendedChannels(limit: Int,
         loadData: NetworkClient.DataLoader = { try await NetworkClient.api.data(for: $0) }
     ) async throws -> [FollowedChannel] {
         struct StreamNode: Decodable {

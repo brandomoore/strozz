@@ -281,7 +281,8 @@ struct HomeView: View {
           },
           onAccountChanged: {
             Task {
-              await refreshFollowedChannelsIfNeeded(force: true)
+              await follows.refresh(using: auth)
+              publishTopShelfSnapshot()
               requestFocusIfPossible(force: true)
             }
           },
@@ -376,12 +377,8 @@ struct HomeView: View {
     }
     .onChange(of: follows.channels) { _, _ in
       requestFocusIfPossible(force: false)
-      recomputeTopStreams()
     }
     .onChange(of: recommendations.channels) { _, _ in
-      recomputeTopStreams()
-    }
-    .onChange(of: personalized.channels) { _, _ in
       recomputeTopStreams()
     }
     .onChange(of: HomeAccountIdentity(auth)) { _, _ in
@@ -432,7 +429,8 @@ struct HomeView: View {
     }
     .onChange(of: streamLanguage) { _, _ in
       Task {
-        await refreshRecommendationsIfNeeded(force: true)
+        await recommendations.refresh()
+        publishTopShelfSnapshot()
         await refreshPersonalizedIfNeeded(force: true)
       }
     }
@@ -476,7 +474,8 @@ struct HomeView: View {
     .fullScreenCover(isPresented: $showSignIn, onDismiss: { promptGoLiveSetupIfNeeded() }) {
       SignInView(auth: auth) {
         Task {
-          await refreshFollowedChannelsIfNeeded(force: true)
+          await follows.refresh(using: auth)
+          publishTopShelfSnapshot()
           requestFocusIfPossible(force: true)
         }
       }
@@ -686,8 +685,8 @@ struct HomeView: View {
 
   private func requestFocusIfPossible(force: Bool) {
     guard !homeStreamsInitiallyLoading, !isPresentingCover, selectedSidebarTab == .home else { return }
-    guard let first = followingRowChannels.first else { return }
     if !force && (firstFocusRequested || focusedItemID != nil) { return }
+    guard let first = followingRowChannels.first else { return }
 
     firstFocusRequested = true
     Task {
@@ -805,28 +804,20 @@ struct HomeView: View {
   /// On first load, start personalization as soon as both live rosters are ready,
   /// without waiting for the offline follow-category profile when we have seeds.
   private func runHomeRefreshChain(force: Bool) async {
+    let updateFollows = force || shouldAutoRefreshFollowedChannels()
+    let updateRecommendations = force || shouldAutoRefreshRecommendations()
     let waitingForFirstRoster = followingInitiallyLoading
     if waitingForFirstRoster { personalizedWaitingForRoster = true }
-    async let recommendationsDone: Void = refreshRecommendationsIfNeeded(force: force)
-    await refreshFollowedChannelsIfNeeded(force: force)
+    async let recommendationsDone: Void = updateRecommendations ? recommendations.refresh() : ()
+    if updateFollows { await follows.refresh(using: auth) }
     if !waitingForFirstRoster || personalizedWaitingForRoster {
       personalizedWaitingForRoster = false
       await refreshPersonalizedIfNeeded(force: force)
     }
     await recommendationsDone
+    guard !Task.isCancelled, updateFollows || updateRecommendations else { return }
+    publishTopShelfSnapshot()
     kickRefreshRevision &+= 1
-  }
-
-  private func refreshFollowedChannelsIfNeeded(force: Bool) async {
-    guard force || shouldAutoRefreshFollowedChannels() else { return }
-    await follows.refresh(using: auth)
-    publishTopShelfSnapshot()
-  }
-
-  private func refreshRecommendationsIfNeeded(force: Bool) async {
-    guard force || shouldAutoRefreshRecommendations() else { return }
-    await recommendations.refresh()
-    publishTopShelfSnapshot()
   }
 
   private func refreshPersonalizedIfNeeded(force: Bool) async {

@@ -16,10 +16,9 @@ struct HomeRecommendedForYouSection: View {
   private var personalized: PersonalizedRecommendationsService { environment.personalized }
 
   var body: some View {
-    let channels = waitingForRoster ? [] : environment.kickDiscovery.mergedRecommendations(
-      personalized.channels, blocked: environment.feedback.blockedLogins, includeNew: false)
-
     if personalizedEnabled {
+      let channels = waitingForRoster ? [] : environment.kickDiscovery.mergedRecommendations(
+        personalized.channels, blocked: environment.feedback.blockedLogins, includeNew: false)
       VStack(alignment: .leading, spacing: 2) {
         HStack {
           Text("Recommended for you")
