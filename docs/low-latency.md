@@ -229,6 +229,11 @@ iOS SDK. Provider availability and stream formats can change.
   keep rewind timestamps positive and periods separate. GOP decode-origin
   changes require inverse signed composition-offset changes so presentation
   times and compressed picture payloads remain unchanged.
+  For TS, reordered video can span a different duration in decode order than
+  the playlist's `EXTINF`. Keep the measured durations for parts and segments.
+  Only widen the usual 50-ms comparison when the first video PTS leads DTS:
+  allow that lead plus 1 ms for rounding, always below the 100-ms successor
+  window. Consecutive frame clocks and A/V coverage still have to agree.
   When converting TS or remapping source-CMAF clocks, remove only HRD buffering-period/picture-timing SEI
   messages (types 0/1), not entire SEI NALs. Their transport clock model can
   freeze Apple's decoder after a rendition change even when FFmpeg decodes the

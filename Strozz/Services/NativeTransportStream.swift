@@ -23,6 +23,7 @@ struct NativeTransportStream {
   private var videoPID: Int?
   private var audioPID: Int?
   private var firstClock: UInt64?
+  private var initialReorderTicks: UInt64 = 0
   private var previousClock: UInt64?
   private var lastInterval: UInt64?
   private var partClock: UInt64?
@@ -189,7 +190,8 @@ struct NativeTransportStream {
       guard videoOffset <= payload.count else { throw NativeHLSError.invalidMedia }
       let clock = try Self.timestamp(payload, at: flags == 3 ? 14 : 9)
       let startsPart = firstClock == nil || partClock.map { distance(clock, $0) >= 34_425 } == true
-      let presentation = capturesDiagnostics && startsPart ? diagnosticTimestamp(payload, at: 9) : nil
+      let needsPresentation = (firstClock == nil && flags == 3) || (capturesDiagnostics && startsPart)
+      let presentation = needsPresentation ? diagnosticTimestamp(payload, at: 9) : nil
       if let previousClock {
         let interval = distance(clock, previousClock)
         guard interval > 0, interval <= 9000 else { throw NativeHLSFailureDetail.timestampInterval(interval) }
@@ -205,6 +207,10 @@ struct NativeTransportStream {
           }
         }
         firstClock = clock
+        if let presentation {
+          let lead = distance(presentation, clock)
+          if lead < 9000 { initialReorderTicks = lead }
+        }
         partClock = clock
         partPresentationClock = presentation
       }
@@ -252,8 +258,14 @@ struct NativeTransportStream {
     guard verifiedStart, let firstClock, let previousClock, let lastInterval, let partClock,
       let videoPID, let audioPID, byteCount > partOffset else { throw NativeHLSError.invalidMedia }
     let fullDuration = Double(distance(previousClock, firstClock) + lastInterval) / 90_000
-    if let expectedDuration, abs(fullDuration - expectedDuration) > 0.05 {
-      throw NativeHLSFailureDetail.transportDuration(actual: fullDuration, expected: expectedDuration)
+    if let expectedDuration {
+      // EXTINF can follow presentation boundaries while reordered pictures cross
+      // the decode boundary. Allow the observed lead plus millisecond rounding.
+      let tolerance = max(0.05, Double(initialReorderTicks) / 90_000 + 0.001)
+      let delta = abs(fullDuration - expectedDuration)
+      guard delta <= tolerance, delta < 0.1 else {
+        throw NativeHLSFailureDetail.transportDuration(actual: fullDuration, expected: expectedDuration)
+      }
     }
     let tail = Double(distance(previousClock, partClock) + lastInterval) / 90_000
     guard tail > 0, tail <= 0.45, fullDuration <= 10 else { throw NativeHLSError.invalidMedia }

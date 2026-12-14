@@ -494,6 +494,39 @@ final class NativeTransportRemuxTests: XCTestCase {
     XCTAssertThrowsError(try NativeTransportRemuxer(continuing: predecessor))
   }
 
+  func testReorderedTransportBoundariesPreserveDecodeDurationAcrossAlternatingEXTINF() throws {
+    var predecessor: NativeTransportRemuxer.Continuation?
+    var configuration: NativeFragmentedMP4.Configuration?
+    var clock: UInt64 = 90_000
+    for (frames, advertised) in [(158, 5.2), (82, 2.8)] {
+      var remuxer = try NativeTransportRemuxer(configuration: configuration, continuing: predecessor)
+      var parts: [NativeTransportRemuxer.Part] = []
+      for packet in transportFixture(clock: clock, independent: predecessor == nil,
+                                     frames: frames, presentationOffset: 6000) {
+        parts += try remuxer.append(packet)
+      }
+      parts += try remuxer.finish(expectedDuration: advertised)
+      XCTAssertEqual(parts.first?.presentationTime, Int64(clock + 6000))
+      XCTAssertEqual(parts.reduce(0) { $0 + $1.videoSamples }, frames)
+      XCTAssertEqual(parts.reduce(0) { $0 + $1.duration }, Double(frames) / 30, accuracy: 0.000001)
+      clock += UInt64(frames * 3000)
+      predecessor = try XCTUnwrap(remuxer.continuation)
+      configuration = remuxer.configuration
+    }
+  }
+
+  func testManifestMismatchStillFailsWithoutSufficientReorderEvidence() throws {
+    for (offset, advertised) in [(0, 1.934), (6000, 1.91), (12_000, 1.89)] {
+      var remuxer = try NativeTransportRemuxer()
+      for packet in transportFixture(clock: 90_000, presentationOffset: UInt64(offset)) {
+        _ = try remuxer.append(packet)
+      }
+      XCTAssertThrowsError(try remuxer.finish(expectedDuration: advertised)) {
+        XCTAssertEqual($0 as? NativeHLSFailureDetail, .transportDuration(actual: 2, expected: advertised))
+      }
+    }
+  }
+
   func testShortFinalReorderedVideoTailDoesNotRequireDuplicatedAudio() throws {
     var remuxer = try NativeTransportRemuxer()
     var parts: [NativeTransportRemuxer.Part] = []
