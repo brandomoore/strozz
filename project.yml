@@ -120,6 +120,7 @@ targets:
       - path: Strozz/Views/ChannelFollowFixture.swift
       - path: Strozz/Resources/StreamerAffinity.json
       - path: Strozz/Resources/KickAliases.json
+      - path: tools/youtube-live/channels.json
       - path: Strozz/Views/RichChatLineView.swift
       - path: Strozz/Views/KickDirectoryView.swift
       - path: Strozz/Views/KickChannelDetailsView.swift
@@ -230,6 +231,7 @@ targets:
     platform: tvOS
     sources:
       - path: Strozz
+      - path: tools/youtube-live/channels.json
     dependencies:
       - package: Sentry
         product: Sentry

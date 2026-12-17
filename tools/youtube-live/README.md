@@ -1,6 +1,6 @@
 # YouTube live snapshot
 
-Publishes two files to the `data` branch so the tvOS app can show a streamer's
+Publishes two files to the `data` branch so both apps can show a streamer's
 **YouTube** presence next to their Twitch stream — one combined card per
 streamer with a Twitch logo + viewers and a YouTube logo + viewers.
 
@@ -13,11 +13,10 @@ streamer with a Twitch logo + viewers and a YouTube logo + viewers.
 
 YouTube Data API quota is **per Google Cloud project** — shared by every user of
 the app, not per device or per IP. So if each Apple TV called the API directly,
-thousands of users would exhaust the daily quota instantly. Instead, this one job
-checks a shared catalog once and publishes static JSON; the app only ever does a
-parameter-free GET (no viewer data leaves the device — "Data Not Collected").
-
-This is also **ToS-compliant**: it uses only the official API (no scraping).
+thousands of users would exhaust the daily quota instantly. Instead, this job
+checks a shared catalog and publishes static JSON. The apps can also check
+public YouTube pages directly for live counts and chat when a verified
+channel isn't covered by the snapshot.
 
 ## How it works (quota-cheap)
 
@@ -52,3 +51,7 @@ cron in `.github/workflows/youtube-live.yml` to your catalog size.
 ```
 
 Verify each row maps to the **same person** on both platforms before adding it.
+Both apps bundle `channels.json`. Include a verified `youtubeChannelId` to
+enable viewer counts and merged chat before the next catalog download.
+Handle-only entries require the scheduled job to resolve the ID. Downloaded
+IDs override individual entries without dropping other bundled creators.

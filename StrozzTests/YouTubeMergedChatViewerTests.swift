@@ -9,6 +9,17 @@ import XCTest
 
 @MainActor
 final class YouTubeMergedChatViewerTests: XCTestCase {
+  func testPartialAliasDownloadKeepsBundledCreatorLinksAndAcceptsCorrections() throws {
+    let download = Data(#"{"map":{"Fuslie":"UCNewID","unverified":"@notAnID"}}"#.utf8)
+    let updated = try XCTUnwrap(TwitchYouTubeAliasService.aliases(includingDownload: download))
+    let id = try XCTUnwrap(updated["ludwig"])
+    XCTAssertEqual(ChatService.makeYouTubeLiveLookupURL(from: id),
+      URL(string: "https://www.youtube.com/channel/UCrPseYLGpNygVi34QpGNqpA/live"))
+    XCTAssertEqual(updated["fuslie"], "UCNewID")
+    XCTAssertEqual(CreatorSourceResolver.uniqueKey(for: id, in: updated, youtube: true), "ludwig")
+    XCTAssertNil(updated["unverified"])
+  }
+
   private var bootstrapHTML: String {
     #"""
       {"continuation":"unrelated","INNERTUBE_API_KEY":"test\u0026key",

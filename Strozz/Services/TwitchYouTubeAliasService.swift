@@ -1,20 +1,21 @@
 import Foundation
 import Observation
+import OSLog
 
 /// Maps a Twitch login to the same streamer's YouTube **channel ID** so the app
 /// can recognize when a streamer you follow on Twitch is also a YouTube
 /// streamer, and merge their live YouTube presence into one card. The two
 /// identities share no common ID, so the mapping comes from a curated table
-/// (seeded from the streamer's Twitch profile YouTube links + manual curation).
+/// shared by the apps and the scheduled catalog generator.
 ///
-/// Mirrors `KickAliasService`: a scheduled GitHub Action regenerates the table
-/// from the current top streamers and publishes a static JSON to the `data`
+/// Mirrors `KickAliasService`: a scheduled GitHub Action resolves the table's
+/// handles and publishes a static JSON file to the `data`
 /// branch. The app only ever **downloads a public static file** — it never
 /// uploads what the viewer is watching — preserving the "Data Not Collected"
 /// privacy posture.
 ///
-/// Resolution order: freshly-fetched remote (cached on disk) → last cached →
-/// the curated copy bundled with the app. So it always has something offline.
+/// Downloaded aliases override individual bundled entries. A partial or older
+/// catalog must not remove confirmed links shipped with a newer app.
 @MainActor
 @Observable
 final class TwitchYouTubeAliasService {
@@ -22,7 +23,6 @@ final class TwitchYouTubeAliasService {
   /// Parameter-free GET — no viewer data is ever sent.
   private static let remoteURL = URL(
     string: "https://raw.githubusercontent.com/brandomoore/strozz/data/twitch-youtube-aliases.json")!
-  private nonisolated static let bundledResource = "TwitchYouTubeAliases"
   private nonisolated static let cacheFileName = "TwitchYouTubeAliases.cache.json"
   private static let etagDefaultsKey = PersistenceKey.twitchYouTubeAliasETag
   private static let lastFetchDefaultsKey = PersistenceKey.twitchYouTubeAliasLastFetch
@@ -81,33 +81,55 @@ final class TwitchYouTubeAliasService {
   }
 
   private nonisolated static func localAliases() async -> [String: String] {
-    loadCached() ?? loadBundled() ?? [:]
+    guard let url = cacheURL, let data = try? Data(contentsOf: url) else { return bundled }
+    return aliases(includingDownload: data) ?? bundled
   }
 
-  private nonisolated static func decode(_ data: Data) -> [String: String]? {
+  nonisolated static func aliases(includingDownload data: Data) -> [String: String]? {
     guard let document = try? TwitchAPIClient.sharedDecoder.decode(Document.self, from: data) else { return nil }
-    var result: [String: String] = [:]
+    var downloaded: [String: String] = [:]
     for (rawKey, rawValue) in document.map {
-      let key = rawKey.lowercased()
-      // YouTube channel IDs are case-sensitive — preserve the value verbatim.
-      let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !key.isEmpty, !value.isEmpty else { continue }
-      result[key] = value
+      guard let (login, id) = alias(rawKey, rawValue) else { continue }
+      downloaded[login] = id
     }
-    return result.isEmpty ? nil : result
+    guard !downloaded.isEmpty else { return nil }
+    return bundled.merging(downloaded) { _, remote in remote }
   }
 
-  private nonisolated static func loadBundled() -> [String: String]? {
-    guard let url = Bundle.main.url(forResource: bundledResource, withExtension: "json"),
-      let data = try? Data(contentsOf: url)
-    else { return nil }
-    return decode(data)
+  private nonisolated static func alias(_ rawLogin: String, _ rawID: String?) -> (String, String)? {
+    let login = rawLogin.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !login.isEmpty, let id = rawID?.trimmingCharacters(in: .whitespacesAndNewlines),
+      id.hasPrefix("UC"), CreatorSourceResolver.youtubeTarget(id) == id else { return nil }
+    return (login, id)
   }
 
-  private nonisolated static func loadCached() -> [String: String]? {
-    guard let url = cacheURL, let data = try? Data(contentsOf: url) else { return nil }
-    return decode(data)
+  private struct Catalog: Decodable {
+    struct Entry: Decodable {
+      let twitchLogin: String
+      let youtubeChannelId: String?
+    }
+    let channels: [Entry]
   }
+
+  private nonisolated static let bundled: [String: String] = {
+    let catalog: Catalog
+    do {
+      guard let url = Bundle.main.url(forResource: "channels", withExtension: "json") else {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      catalog = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url))
+    } catch {
+      Logger(subsystem: "com.thatcube.Strozz", category: "youtube-aliases")
+        .error("Bundled YouTube catalog unavailable: \(error.localizedDescription)")
+      return [:]
+    }
+    var aliases: [String: String] = [:]
+    for entry in catalog.channels {
+      guard let (login, id) = alias(entry.twitchLogin, entry.youtubeChannelId) else { continue }
+      aliases[login] = id
+    }
+    return aliases
+  }()
 
   private nonisolated static var cacheURL: URL? {
     guard
@@ -118,7 +140,7 @@ final class TwitchYouTubeAliasService {
   }
 
   private nonisolated static func cache(_ data: Data) async -> [String: String]? {
-    guard let decoded = decode(data), !Task.isCancelled else { return nil }
+    guard let decoded = aliases(includingDownload: data), !Task.isCancelled else { return nil }
     if let url = cacheURL { try? data.write(to: url, options: .atomic) }
     return decoded
   }
