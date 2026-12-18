@@ -24,7 +24,7 @@ struct NativeTransportRemuxer {
   private let videoDescriptionIndex: UInt32
   private var presentationEpoch: UInt64
   private let presentationReference: UInt64?
-  private var transport = NativeTransportStream()
+  private var transport: NativeTransportStream
   private var demuxer = NativeTransportDemuxer()
   private var previousVideo: NativeTransportDemuxer.Video?
   private var firstVideoDTS: UInt64?
@@ -36,6 +36,7 @@ struct NativeTransportRemuxer {
   private var rawAudio: [NativeTransportDemuxer.Audio] = []
   private var audio: [NativeFragmentedMP4.Sample] = []
   private var lastAudioEnd: UInt64?
+  private var publishedAudioEnd: UInt64?
   private(set) var configuration: NativeFragmentedMP4.Configuration?
   private(set) var nextSequence: UInt32
   private(set) var completed = false
@@ -55,9 +56,9 @@ struct NativeTransportRemuxer {
     self.presentationEpoch = presentationEpoch
     self.presentationReference = presentationReference
     nextSequence = firstSequence
+    transport = NativeTransportStream(continuing: predecessor?.transport, remuxing: true)
     if let predecessor {
       guard configuration == predecessor.configuration else { throw NativeHLSError.transition }
-      transport = NativeTransportStream(continuing: predecessor.transport)
       demuxer = predecessor.demuxer
       self.configuration = predecessor.configuration
       firstVideoDTS = predecessor.firstVideoDTS
@@ -83,6 +84,9 @@ struct NativeTransportRemuxer {
       throw NativeHLSFailureDetail.transportFinalization(
         video: video.count + queuedVideo.reduce(0) { $0 + $1.count } + (previousVideo == nil ? 0 : 1),
         audio: audio.count + rawAudio.count)
+    }
+    guard lastVideoInterval <= NativeTransportStream.normalInterval else {
+      throw NativeHLSFailureDetail.timestampInterval(UInt64(lastVideoInterval))
     }
     try appendVideo(previousVideo, duration: lastVideoInterval)
     self.previousVideo = nil
@@ -121,7 +125,9 @@ struct NativeTransportRemuxer {
         }
         if let previousVideo {
           let interval = (value.decodeTime + Self.wrap - previousVideo.decodeTime) % Self.wrap
-          guard interval > 0, interval <= 9000 else { throw NativeHLSError.transition }
+          guard interval > 0, interval <= NativeTransportStream.maximumRemuxInterval else {
+            throw NativeHLSFailureDetail.timestampInterval(interval)
+          }
           lastVideoInterval = UInt32(interval)
           try appendVideo(previousVideo, duration: UInt32(interval))
         }
@@ -199,6 +205,15 @@ struct NativeTransportRemuxer {
       let lastPart = final && queuedVideo.count == 1
       let count = lastPart ? audio.count : audio.prefix { $0.decodeTime * 90_000 < end * rate }.count
       let audioPart = Array(audio.prefix(count))
+      // AAC may straddle the preceding part boundary. Only count that
+      // coverage if the new run actually continues the published audio.
+      for sample in first where sample.duration > NativeTransportStream.normalInterval {
+        guard let head = audioPart.first, let tail = audioPart.last,
+          head.decodeTime == publishedAudioEnd || head.decodeTime * 90_000 <= sample.decodeTime * rate + 45_000,
+          (tail.decodeTime + UInt64(tail.duration)) * 90_000 + 45_000 >= (sample.decodeTime + UInt64(sample.duration)) * rate,
+          zip(audioPart, audioPart.dropFirst()).allSatisfy({ $0.decodeTime + UInt64($0.duration) == $1.decodeTime })
+        else { throw NativeHLSFailureDetail.timestampInterval(UInt64(sample.duration)) }
+      }
       guard !audioPart.isEmpty || (lastPart && end - beginning.decodeTime <= 9000) else {
         throw NativeHLSError.transition
       }
@@ -210,6 +225,7 @@ struct NativeTransportRemuxer {
         independent: beginning.independent, decodeTime: beginning.decodeTime,
         presentationTime: Int64(beginning.decodeTime) + Int64(beginning.compositionOffset),
         audioDecodeTime: audioPart.first?.decodeTime, videoSamples: first.count, audioSamples: audioPart.count))
+      if let tail = audioPart.last { publishedAudioEnd = tail.decodeTime + UInt64(tail.duration) }
       audio.removeFirst(count)
       queuedVideo.removeFirst()
     }

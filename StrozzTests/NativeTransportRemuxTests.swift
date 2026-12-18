@@ -413,7 +413,9 @@ final class NativeTransportRemuxTests: XCTestCase {
   }
 
   private func transportFixture(clock: UInt64, independent: Bool = true, keyframeFrame: Int = 0,
-                                frames: Int = 60, presentationOffset: UInt64 = 0) -> [Data] {
+                                frames: Int = 60, presentationOffset: UInt64 = 0,
+                                heldFrame: Int? = nil, holdTicks: UInt64 = 0,
+                                audioDelay: UInt64 = 0) -> [Data] {
     var tableCounter = 0
     var output = packets(Data([0, 0, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xF0, 0, 0, 0, 0, 0]),
       pid: 0, counter: &tableCounter)
@@ -422,9 +424,9 @@ final class NativeTransportRemuxTests: XCTestCase {
       0x1B, 0xE1, 1, 0xF0, 0, 0x0F, 0xE1, 0, 0xF0, 0, 0, 0, 0, 0]), pid: 4096, counter: &tableCounter)
     var videoCounter = 0
     var audioCounter = 0
-    var audioClock = clock
+    var audioClock = clock + audioDelay
     for frame in 0..<frames {
-      let time = clock + UInt64(frame * 3000)
+      let time = clock + UInt64(frame * 3000) + (frame > (heldFrame ?? frames) ? holdTicks : 0)
       let payload = nal(Data([9, 0xF0]))
         + (frame == keyframeFrame && independent ? nal(sps) + nal(pps) : Data())
         + nal(Data([frame == keyframeFrame && independent ? 0x65 : 0x41, 0x80, 0x88]))
@@ -437,6 +439,44 @@ final class NativeTransportRemuxTests: XCTestCase {
       }
     }
     return output
+  }
+
+  func test117msVideoIntervalWithContinuousAudioKeepsOriginalSampleTiming() throws {
+    var remuxer = try NativeTransportRemuxer()
+    var parts: [NativeTransportRemuxer.Part] = []
+    // The first sample of part two is covered initially by the last AAC frame of part one.
+    let packets = transportFixture(clock: 90_000, heldFrame: 12, holdTicks: 7530)
+    for packet in packets { parts += try remuxer.append(packet) }
+    parts += try remuxer.finish(expectedDuration: 2.084)
+    let moof = try NativeCMAF.child(XCTUnwrap(parts.dropFirst().first).bytes, "moof")
+    let track = try XCTUnwrap(NativeCMAF.boxes(moof).first { $0.type == "traf" })
+    let video = try NativeCMAF.child(track.payload, "trun")
+    XCTAssertEqual(try NativeCMAF.integer(video, 12), 10_530)
+    XCTAssertEqual(parts.reduce(0) { $0 + $1.videoSamples }, 60)
+    XCTAssertEqual(parts.reduce(0) { $0 + $1.audioSamples }, 98)
+    XCTAssertEqual(parts.reduce(0) { $0 + $1.duration }, 2 + 7530.0 / 90_000, accuracy: 0.000001)
+    XCTAssertTrue(parts.dropLast().allSatisfy { (0.3825...0.45).contains($0.duration) })
+  }
+
+  func testExtendedVideoIntervalRequiresAudioCoverageAndBoundedTiming() throws {
+    for (extra, delay) in [(7530, 21_120), (21_390, 0)] {
+      var remuxer = try NativeTransportRemuxer()
+      let packets = transportFixture(clock: 90_000, heldFrame: 5, holdTicks: UInt64(extra),
+                                     audioDelay: UInt64(delay))
+      XCTAssertThrowsError(try packets.forEach { _ = try remuxer.append($0) }) {
+        XCTAssertEqual($0 as? NativeHLSFailureDetail, .timestampInterval(UInt64(3000 + extra)))
+      }
+    }
+  }
+
+  func testExtendedIntervalCannotBeExtrapolatedOntoTheFinalFrame() throws {
+    var remuxer = try NativeTransportRemuxer()
+    for packet in transportFixture(clock: 90_000, frames: 7, heldFrame: 5, holdTicks: 7530) {
+      _ = try remuxer.append(packet)
+    }
+    XCTAssertThrowsError(try remuxer.finish(expectedDuration: nil)) {
+      XCTAssertEqual($0 as? NativeHLSFailureDetail, .timestampInterval(10_530))
+    }
   }
 
   func testStreamingRemuxPublishesBeforeEOFWithContinuousSourcePresentationAndAudio() throws {
@@ -621,6 +661,7 @@ final class NativeTransportRemuxTests: XCTestCase {
                                  noisyProbe: Bool = false,
                                  dependentSegments: Bool = false,
                                  unalignedKeyframes: Bool = false,
+                                 invalidLiveEdge: Bool = false,
                                  advancesTo: Int? = nil,
                                  trace: (@Sendable (NativeHLSPlaybackDiagnostic) -> Void)? = nil,
                                  failure: @escaping @Sendable (NativeHLSError) -> Void) throws
@@ -655,7 +696,8 @@ final class NativeTransportRemuxTests: XCTestCase {
       let localSequence = crossesDiscontinuity ? sequence % 10 : sequence
       media["\(sequence).ts"] = transportFixture(clock: UInt64((localSequence * 2 + 1) * 90_000),
         independent: !dependentSegments || sequence.isMultiple(of: 2),
-        keyframeFrame: unalignedKeyframes ? 30 : 0)
+        keyframeFrame: unalignedKeyframes ? 30 : 0,
+        heldFrame: invalidLiveEdge && sequence == 19 ? 10 : nil, holdTicks: 7530)
         .reduce(into: Data()) { $0.append($1) }
     }
     var advancingManifests: [Int: Data] = [:]
@@ -708,7 +750,7 @@ final class NativeTransportRemuxTests: XCTestCase {
           data = sample
           if advancesTo != nil, request.value(forHTTPHeaderField: "Range") == nil,
             let sequence = Int(url.deletingPathExtension().lastPathComponent) {
-            await publication.completed(sequence)
+            await publication.completed(invalidLiveEdge && sequence == 19 ? 20 : sequence)
           }
           if crossesDiscontinuity, url.lastPathComponent == "20.ts" { await publication.advance() }
         }
@@ -717,6 +759,23 @@ final class NativeTransportRemuxTests: XCTestCase {
         }
         return (data, response)
       }, diagnostic: { _ in }, trace: trace, failure: failure)
+  }
+
+  func testStartupWaitsForFreshIndependentMediaWhen117msIntervalWouldOverflowPart() async throws {
+    let origin = try controlledFixture(slow: false, invalidLiveEdge: true, advancesTo: 21) { error in
+      XCTFail("A new segment was available after the rejected live edge: \(error)")
+    }
+    addTeardownBlock { await origin.stop() }
+    _ = try await origin.response(URL(string: "strozz-native-ll://fixture/root.m3u8")!)
+    guard case .playlist(let bytes) = try await origin.response(
+      URL(string: "strozz-native-ll://fixture/media/0.m3u8")!) else { return XCTFail("Expected playlist") }
+    let playlist = String(decoding: bytes, as: UTF8.self)
+    XCTAssertTrue(playlist.contains("#EXT-X-GAP\n#EXTINF:2.000000,"))
+    XCTAssertTrue(playlist.contains("/part/0/20/0.mp4\",INDEPENDENT=YES"))
+    let rejected = await origin.media("/segment/0/19.mp4")
+    XCTAssertNil(rejected)
+    let recovered = await origin.media("/part/0/20/0.mp4")
+    XCTAssertNotNil(recovered)
   }
 
   func testSlowCapacityProbeIsConfirmedBeforeDowngradingHealthyControlledLivePlayback() async throws {

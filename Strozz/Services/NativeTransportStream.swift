@@ -34,6 +34,7 @@ struct NativeTransportStream {
   private var hasInitialIDR = false
   private var verifiedStart = false
   private let predecessor: Continuation?
+  private let remuxing: Bool
   private var initialVideo = Data()
   private let capturesDiagnostics: Bool
   private var partPresentationClock: UInt64?
@@ -43,10 +44,14 @@ struct NativeTransportStream {
   private var videoLevel: UInt8?
 
   private static let wrap: UInt64 = 1 << 33
+  static let normalInterval: UInt64 = 9_000
+  // Only the remuxer can verify continuous AAC across a longer video sample.
+  static let maximumRemuxInterval: UInt64 = 13_500  // One third of a 450 ms part.
 
-  init(capturesDiagnostics: Bool = false, continuing predecessor: Continuation? = nil) {
+  init(capturesDiagnostics: Bool = false, continuing predecessor: Continuation? = nil, remuxing: Bool = false) {
     self.capturesDiagnostics = capturesDiagnostics
     self.predecessor = predecessor
+    self.remuxing = remuxing
   }
 
   private(set) var continuation: Continuation?
@@ -194,7 +199,12 @@ struct NativeTransportStream {
       let presentation = needsPresentation ? diagnosticTimestamp(payload, at: 9) : nil
       if let previousClock {
         let interval = distance(clock, previousClock)
-        guard interval > 0, interval <= 9000 else { throw NativeHLSFailureDetail.timestampInterval(interval) }
+        guard interval > 0, interval <= (remuxing ? Self.maximumRemuxInterval : Self.normalInterval) else {
+          throw NativeHLSFailureDetail.timestampInterval(interval)
+        }
+        if interval > Self.normalInterval, let partClock, distance(clock, partClock) > 40_500 {
+          throw NativeHLSFailureDetail.timestampInterval(interval)
+        }
         lastInterval = interval
       }
       previousClock = clock
@@ -257,6 +267,8 @@ struct NativeTransportStream {
   mutating func finish(expectedDuration: Double?) throws -> Range {
     guard verifiedStart, let firstClock, let previousClock, let lastInterval, let partClock,
       let videoPID, let audioPID, byteCount > partOffset else { throw NativeHLSError.invalidMedia }
+    // Never extrapolate an exceptional interval onto the unmeasured final frame.
+    guard lastInterval <= Self.normalInterval else { throw NativeHLSFailureDetail.timestampInterval(lastInterval) }
     let fullDuration = Double(distance(previousClock, firstClock) + lastInterval) / 90_000
     if let expectedDuration {
       // EXTINF can follow presentation boundaries while reordered pictures cross

@@ -234,6 +234,14 @@ iOS SDK. Provider availability and stream formats can change.
   Only widen the usual 50-ms comparison when the first video PTS leads DTS:
   allow that lead plus 1 ms for rounding, always below the 100-ms successor
   window. Consecutive frame clocks and A/V coverage still have to agree.
+  Within a TS segment, the controlled remuxer can keep a measured video
+  interval over 100 ms and up to 150 ms when continuous AAC covers the held
+  picture and the part still fits. Never extrapolate that interval onto the
+  last frame or apply it across segments. Raw TS indexing stays at 100 ms.
+  If a fresh native player encounters a rejected timestamp at the live edge,
+  it waits for a newer complete segment for up to one target duration plus
+  one second. The replacement must start independently. Mark the rejected
+  segment `EXT-X-GAP` in history and exclude the wait from capacity estimates.
   When converting TS or remapping source-CMAF clocks, remove only HRD buffering-period/picture-timing SEI
   messages (types 0/1), not entire SEI NALs. Their transport clock model can
   freeze Apple's decoder after a rendition change even when FFmpeg decodes the

@@ -40,6 +40,7 @@ actor NativeControlledHLSOrigin {
     var duration = 0.0
     var predecessor: NativeTransportRemuxer.Continuation?
     var startupSkip = 0.0
+    var gap = false
   }
 
   private struct Bootstrap: Sendable {
@@ -48,6 +49,7 @@ actor NativeControlledHLSOrigin {
     let bytes: Data
     let cmaf: NativeCMAFRemuxer.Format?
     var skippedDuration = 0.0
+    var rejectedSequence: Int?
   }
 
   private struct Movie: Sendable {
@@ -400,7 +402,8 @@ actor NativeControlledHLSOrigin {
           guard let entry = variant.manifest.entries.last(where: { $0.duration != nil && $0.date != nil }) else {
             throw NativeHLSError.unsupported
           }
-          return try await self.independentBootstrap(variant: variant, entry: entry)
+          return try await self.independentBootstrap(variant: variant, entry: entry,
+            waitForSuccessor: !variant.manifest.ended)
         }
       }
       var values: [Bootstrap] = []
@@ -427,8 +430,10 @@ actor NativeControlledHLSOrigin {
       return .init(id: variant.id, bitrate: variant.bitrate, width: configuration.width, height: configuration.height)
     }
     var selection = try NativeAdaptiveRenditionPolicy(variants: values)
-    try selection.recordCompletedTransfer(bytes: samples.reduce(0) { $0 + $1.bytes.count },
-      seconds: max(0.000001, ended - began), at: ended)
+    if samples.allSatisfy({ $0.rejectedSequence == nil }) {
+      try selection.recordCompletedTransfer(bytes: samples.reduce(0) { $0 + $1.bytes.count },
+        seconds: max(0.000001, ended - began), at: ended)
+    }
     let byVariant = Dictionary(uniqueKeysWithValues: samples.map { ($0.variant.id, $0) })
     let inits = try variants.map { variant -> Data in
       guard let configuration = prepared[variant.id] else { throw NativeHLSError.invalidMedia }
@@ -462,7 +467,8 @@ actor NativeControlledHLSOrigin {
     return Bootstrap(variant: variant, entry: entry, bytes: try await data(entry.url, media: true), cmaf: format)
   }
 
-  private func independentBootstrap(variant: Variant, entry: NativeCMAF.Entry) async throws -> Bootstrap {
+  private func independentBootstrap(variant: Variant, entry: NativeCMAF.Entry,
+                                    waitForSuccessor: Bool = false) async throws -> Bootstrap {
     let current = manifests[variant.id]?.entries
     let window = current?.contains(where: { $0.sequence == entry.sequence }) == true
       ? current ?? [] : variant.manifest.entries
@@ -491,10 +497,36 @@ actor NativeControlledHLSOrigin {
         return sample
       } catch NativeHLSError.transportKeyframe {
         expected -= 1
+      } catch NativeHLSFailureDetail.timestampInterval(let ticks)
+        where waitForSuccessor && candidate.sequence == entry.sequence && sample.cmaf == nil {
+        return try await bootstrapAfterGap(variant: variant, rejected: entry, error: .timestampInterval(ticks))
       }
     }
     guard let preroll else { throw NativeHLSError.transportKeyframe }
     return try trimmedBootstrap(preroll)
+  }
+
+  // Fresh players can all see the same rejected live edge before the
+  // next segment arrives. Wait one publication, never replay it as preroll.
+  private func bootstrapAfterGap(variant: Variant, rejected: NativeCMAF.Entry,
+                                 error: NativeHLSFailureDetail) async throws -> Bootstrap {
+    diagnostic(.init(error: error, operation: "startup_wait_for_successor",
+      rendition: variant.id, active: variant.id, fatal: false))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(variant.manifest.targetDuration + 1))
+    while ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(250))
+      let refreshed = try await manifest(variant, purpose: "startup_successor")
+      if let next = refreshed.entries.last(where: { $0.duration != nil && $0.date != nil }),
+        next.sequence > rejected.sequence {
+        guard next.discontinuity == rejected.discontinuity, next.initialization == nil else { throw error }
+        // setup() fully remuxes this without a predecessor, requiring a new IDR.
+        var replacement = try await bootstrap(variant: variant, entry: next)
+        replacement.rejectedSequence = rejected.sequence
+        return replacement
+      }
+      if refreshed.ended { break }
+    }
+    throw error
   }
 
   private func trimmedBootstrap(_ preroll: Bootstrap) throws -> Bootstrap {
@@ -755,7 +787,7 @@ actor NativeControlledHLSOrigin {
             return Segment(sequence: value.0.sequence, variant: variant.id, entry: value.0, date: value.1,
               dateTag: playlistDateFormatter.string(from: value.1),
               firstMovieSequence: UInt32(value.0.sequence % 1_000_000) * 128 + 1,
-              complete: true, duration: duration)
+              complete: true, duration: duration, gap: value.0.sequence == sample.rejectedSequence)
           }
           completedDuration = segments.reduce(0) { $0 + $1.duration }
           cachedBytes = 0
@@ -1158,7 +1190,7 @@ actor NativeControlledHLSOrigin {
   }
 
   private func fullSegment(_ sequence: Int) async throws -> Data {
-    guard let segment = segments.first(where: { $0.sequence == sequence }), segment.complete else {
+    guard let segment = segments.first(where: { $0.sequence == sequence }), segment.complete, !segment.gap else {
       throw URLError(.resourceUnavailable)
     }
     if !segment.parts.isEmpty { return segment.parts.reduce(into: Data()) { $0.append($1.bytes) } }
@@ -1246,6 +1278,7 @@ actor NativeControlledHLSOrigin {
         }
       }
       if segment.complete {
+        if segment.gap { lines.append("#EXT-X-GAP") }
         lines += ["#EXTINF:\(String(format: "%.6f", segment.duration)),",
           "\(mediaBase.absoluteString)/segment/0/\(segment.sequence).mp4"]
       }
