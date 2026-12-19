@@ -1,35 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gzipSync } from "node:zlib";
-import { addIdentity, addWikidata, candidates, catalogs, profiles, readHandles } from "./generate.mjs";
+import { addIdentity, addWikidata, candidates, catalogs, profiles } from "./generate.mjs";
 
 const id = "UCbJ-1yM55NHrR1GS9hhPuvg";
-const line = JSON.stringify({ qid: "Q1", handles: [
-  { platform: "twitch", value: "Creator" },
-  { platform: "youtube_channel", value: id },
-  { platform: "youtube_channel", value: "UCinvalid" },
-  { platform: "kick", value: "Other-Name" },
-] });
+const item = { value: "http://www.wikidata.org/entity/Q1" };
 
-test("raw and decoded snapshots join on Wikidata identity, not independent votes", async () => {
-  for (const body of [line, gzipSync(line)]) {
-    const entries = await readHandles(new Response(body, { headers: { "Content-Encoding": "gzip" } }));
-    addWikidata(entries, [{ item: { value: "http://www.wikidata.org/entity/Q1" },
-      login: { value: "creator" }, youtube: { value: id } }], "youtube");
-    const directory = candidates(entries);
-    assert.deepEqual([...directory], [["creator", { ids: [id], kick: "other-name" }]]);
-    assert.deepEqual(catalogs(directory, new Map([["creator", { youtube: [], kick: new Set() }]]), {}).kick, {});
-    addIdentity(entries, "Q2", "youtube", id);
-    assert.deepEqual(candidates(entries).get("creator").ids, []);
-    addIdentity(entries, "Q2", "twitch", "creator");
-    assert.equal(candidates(entries).size, 0);
-  }
+test("join on item identity and reject malformed IDs or multiple owners", () => {
+  const entries = new Map();
+  addWikidata(entries, [id, id, "UCinvalid"].map(value => ({
+    item, login: { value: "Creator" }, youtube: { value },
+  })), "youtube");
+  addWikidata(entries, [{ item, login: { value: "creator" }, kick: { value: "Other-Name" } }], "kick");
+  const directory = candidates(entries);
+  assert.deepEqual([...directory], [["creator", { ids: [id], kick: "other-name" }]]);
+  assert.deepEqual(catalogs(directory, new Map([["creator", { youtube: [], kick: new Set() }]]), {}).kick, {});
+  addIdentity(entries, "Q2", "youtube", id);
+  assert.deepEqual(candidates(entries).get("creator").ids, []);
+  addIdentity(entries, "Q2", "twitch", "creator");
+  assert.equal(candidates(entries).size, 0);
 });
 
-test("bad or incomplete sources cannot replace the published directory", async () => {
-  await assert.rejects(readHandles(new Response(gzipSync(line).subarray(0, -4))));
-  await assert.rejects(readHandles(new Response("{}")), /No Twitch/);
-  await assert.rejects(readHandles(new Response(line.replace("Q1", "bad"))), /identity/);
+test("bad or incomplete sources cannot replace the published directory", () => {
+  assert.throws(() => addWikidata(new Map(), [{ item: { value: "bad" } }], "youtube"), /Invalid/);
   assert.throws(() => catalogs(new Map(), new Map(), {}), /empty/);
 });
 

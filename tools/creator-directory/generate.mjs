@@ -1,10 +1,4 @@
-// Weekly, server-side only. Both directories contain CC0 account identifiers.
-// Verified Handles imports Wikidata too, so matching rows are NOT two witnesses.
-import { createInterface } from "node:readline";
-import { once } from "node:events";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
+// Weekly, server-side only. Wikidata's CC0 identifiers are candidates, not proof.
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,7 +8,7 @@ const twitchLogin = /^[a-z0-9_]{1,25}$/;
 const youtubeID = /^UC[A-Za-z0-9_-]{22}$/;
 const kickSlug = /^[a-z0-9_-]{1,50}$/;
 
-async function request(url, options, consume = response => response.json()) {
+async function request(url, options) {
   const host = new URL(url).hostname;
   for (let attempt = 0; ; attempt++) {
     let response;
@@ -25,10 +19,10 @@ async function request(url, options, consume = response => response.json()) {
         throw new Error(`${host}: HTTP ${response.status}`);
       }
       if (response.headers.get("content-type")?.includes("text/html")) throw new Error(`${host}: unexpected HTML`);
-      return await consume(response);
+      return await response.json();
     } catch (error) {
       const transient = !response || response.status === 429 || response.status >= 500
-        || (response.ok && (error instanceof TypeError || error.name === "TimeoutError" || error.code === "Z_BUF_ERROR"));
+        || (response.ok && (error instanceof TypeError || error.name === "TimeoutError"));
       const wait = Number(response?.headers.get("retry-after")) || 2 ** (attempt + 1);
       if (!transient || attempt >= 2 || wait > 120) throw error;
       console.warn(`${host}: ${error.message}; retrying in ${wait}s`);
@@ -54,41 +48,8 @@ export function addWikidata(entries, rows, platform) {
   }
 }
 
-export async function addVerifiedHandles(entries, input) {
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  let count = 0;
-  for await (const line of lines) {
-    if (!line.includes('"twitch"')) continue;
-    const { vhid, qid, handles } = JSON.parse(line);
-    if (!handles.some(h => h.platform === "twitch")) continue;
-    if (qid ? !/^Q\d+$/.test(qid) : !/^\d+$/.test(vhid)) throw new Error("Invalid Verified Handles identity");
-    const key = qid || `vh:${vhid}`;
-    for (const { platform, value } of handles) {
-      if (platform === "youtube_channel") addIdentity(entries, key, "youtube", value);
-      if (platform === "twitch" || platform === "kick") addIdentity(entries, key, platform, value);
-    }
-    count++;
-  }
-  return count;
-}
-
-export async function readHandles(response) {
-  // Fetch can decode Content-Encoding, but a .gz file may itself be gzip-encoded.
-  const stream = Readable.fromWeb(response.body);
-  await once(stream, "readable");
-  const first = stream.read(1);
-  if (!first) throw new Error("Empty Verified Handles response");
-  stream.unshift(first);
-  const transforms = first[0] === 0x1f ? [createGunzip()] : [];
-  const entries = new Map();
-  const count = await pipeline(stream, ...transforms, async input => addVerifiedHandles(entries, input));
-  if (!count) throw new Error("No Twitch entries in Verified Handles");
-  return entries;
-}
-
 async function directories() {
-  const entries = await request("https://verifiedhandles.org/data/verified-handles-latest.jsonl.gz",
-    { headers: { "User-Agent": agent } }, readHandles);
+  const entries = new Map();
   for (const [platform, property] of [["youtube", "P2397"], ["kick", "P13863"]]) {
     const url = new URL("https://query.wikidata.org/sparql");
     url.searchParams.set("format", "json");

@@ -23,8 +23,7 @@ precedence over automatic discovery.
 ## How discovery works
 
 Weekly, `tools/creator-directory/generate.mjs` joins CC0 account identifiers from
-[Wikidata](https://www.wikidata.org/) and [Verified Handles](https://verifiedhandles.org/).
-The latter also imports Wikidata, so agreement isn't independent confirmation.
+[Wikidata](https://www.wikidata.org/) by item, not by similar names.
 The job rejects conflicting owners and checks public Twitch profile links.
 Kick requires one matching Kick link; `Strozz/Resources/KickAliases.json` reserves
 manually verified pairs. `creator-directory.json` contains YouTube candidates,
