@@ -19,7 +19,17 @@ async function request(url, options) {
         throw new Error(`${host}: HTTP ${response.status}`);
       }
       if (response.headers.get("content-type")?.includes("text/html")) throw new Error(`${host}: unexpected HTML`);
-      return await response.json();
+      const result = await response.json();
+      if (result.errors?.length) {
+        const message = String(result.errors[0].message).slice(0, 120);
+        if (attempt < 2 && /temporar|timeout|service error|internal server|rate limit/i.test(message)) {
+          console.warn(`${host}: ${message}; retrying profile batch`);
+          await delay(5000 * (attempt + 1));
+          continue;
+        }
+        throw new Error(`${host}: ${message}`);
+      }
+      return result;
     } catch (error) {
       const transient = !response || response.status === 429 || response.status >= 500
         || (response.ok && (error instanceof TypeError || error.name === "TimeoutError"));
@@ -67,13 +77,13 @@ async function twitch(query, variables) {
     headers: { "Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko", "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
   });
-  if (result.errors?.length) throw new Error("Twitch profile query failed");
   return result.data;
 }
 
 export async function profiles(logins, query = twitch) {
   const result = new Map();
   for (let i = 0; i < logins.length; i += 100) {
+    if (i > 0) await delay(1000);
     const batch = logins.slice(i, i + 100);
     const { users } = await query(`query Directory($logins: [String!]) {
       users(logins: $logins) { login channel { socialMedias { url } } }
