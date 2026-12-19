@@ -17,6 +17,9 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
       URL(string: "https://www.youtube.com/channel/UCrPseYLGpNygVi34QpGNqpA/live"))
     XCTAssertEqual(updated["fuslie"], "UCNewID")
     XCTAssertEqual(CreatorSourceResolver.uniqueKey(for: id, in: updated, youtube: true), "ludwig")
+    // His Twitch profile points to the uploads channel, not the simulcast.
+    XCTAssertEqual(CreatorSourceResolver.uniqueKey(for: "UCLldJScHWCtsFlfanYXS8nQ", in: updated, youtube: true),
+      "stableronaldo")
     XCTAssertNil(updated["unverified"])
   }
 

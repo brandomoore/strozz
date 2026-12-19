@@ -3,6 +3,7 @@
   "channels": [
     { "twitchLogin": "fuslie", "youtubeHandle": "@fuslie", "youtubeChannelId": "UCujyjxsq5FZNVnQro51zKSQ" },
     { "twitchLogin": "ludwig", "youtubeHandle": "@ludwig", "youtubeChannelId": "UCrPseYLGpNygVi34QpGNqpA" },
+    { "twitchLogin": "stableronaldo", "youtubeHandle": "@StableRonaldoLive", "youtubeChannelId": "UCLldJScHWCtsFlfanYXS8nQ" },
     { "twitchLogin": "valkyrae", "youtubeHandle": "@Valkyrae", "youtubeChannelId": "UCWxlUwW9BgGISaakjGM37aw" }
   ]
 }
