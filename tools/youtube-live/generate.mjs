@@ -1,169 +1,165 @@
-// Regenerates the YouTube live snapshot the app downloads to show a streamer's
-// YouTube presence alongside Twitch — without ever calling the YouTube Data API
-// from a viewer's device. YouTube quota is per-project (shared by every user), so
-// per-client calls don't scale; this single backend job checks a shared catalog
-// once and publishes `youtube-live.json` + `twitch-youtube-aliases.json` to the
-// `data` branch, where the app fetches them from raw.githubusercontent.com.
-//
-// Quota-efficient + ToS-compliant (no scraping):
-//   1. Read the curated catalog (Twitch login -> YouTube channel ID / @handle).
-//   2. Resolve any @handles to channel IDs via channels.list (forHandle).
-//   3. For each channel, read up to 3 recent uploads from its uploads playlist
-//      (playlistId = "UU" + channelId.slice(2), deterministic — no extra call)
-//      via playlistItems.list (1 unit each).
-//   4. Batch videos.list(part=snippet,liveStreamingDetails) 50 ids/1 unit to find
-//      which recent videos are actually live now and read concurrentViewers.
-//
-// Cost ≈ (1 playlistItems unit per channel) + (1 videos.list unit per 50 videos).
-// For ~150 channels that's a few hundred units per run — well under the 10k/day
-// default. Tune the workflow cron to the catalog size. Everything degrades
-// gracefully: any failure still writes a valid (possibly empty) snapshot.
-
+// Check the curated catalog every run. Rotate through whole creators from the
+// weekly directory so adding thousands of candidates doesn't multiply API cost.
 import { readFile, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
-const API = "https://www.googleapis.com/youtube/v3";
-const API_KEY = process.env.YOUTUBE_API_KEY;
-
-const CATALOG_PATH = "tools/youtube-live/channels.json";
-const LIVE_OUTPUT_PATH = process.env.YOUTUBE_LIVE_OUTPUT ?? "youtube-live.json";
-const ALIAS_OUTPUT_PATH = process.env.TWITCH_YOUTUBE_ALIASES_OUTPUT ?? "twitch-youtube-aliases.json";
-const RECENT_UPLOADS_PER_CHANNEL = 3;
+const channelLimit = 120;
+const requestLimit = 160;
+const videosPerChannel = 5;
+const maxAge = 30 * 86400_000;
+const channelID = /^UC[A-Za-z0-9_-]{22}$/;
 
 async function api(path, params) {
-  const url = new URL(`${API}/${path}`);
-  url.searchParams.set("key", API_KEY);
-  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  const url = new URL(`https://www.googleapis.com/youtube/v3/${path}`);
+  url.search = new URLSearchParams(params);
+  const res = await fetch(url, {
+    headers: { "X-Goog-Api-Key": process.env.YOUTUBE_API_KEY },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await res.json();
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`YouTube ${path} ${res.status}: ${body.slice(0, 300)}`);
-  }
-  return res.json();
-}
-
-/** Resolve a @handle to a channel ID (channel IDs pass through untouched). */
-async function resolveChannelID(entry) {
-  if (entry.youtubeChannelId) return entry.youtubeChannelId.trim();
-  const handle = (entry.youtubeHandle ?? "").trim().replace(/^@/, "");
-  if (!handle) return null;
-  try {
-    const data = await api("channels", { part: "id", forHandle: handle });
-    return data.items?.[0]?.id ?? null;
-  } catch (err) {
-    console.warn(`Could not resolve @${handle}: ${err.message}`);
-    return null;
-  }
-}
-
-/** Most recent upload video IDs for a channel via its deterministic uploads playlist. */
-async function recentVideoIDs(channelID) {
-  const uploadsPlaylist = "UU" + channelID.slice(2);
-  try {
-    const data = await api("playlistItems", {
-      part: "contentDetails",
-      maxResults: String(RECENT_UPLOADS_PER_CHANNEL),
-      playlistId: uploadsPlaylist,
-    });
-    return (data.items ?? [])
-      .map((i) => i.contentDetails?.videoId)
-      .filter(Boolean);
-  } catch (err) {
-    console.warn(`No uploads for ${channelID}: ${err.message}`);
-    return [];
-  }
-}
-
-/** Batched videos.list -> map videoId -> { live, viewers, title }. */
-async function liveVideoDetails(videoIDs) {
-  const result = new Map();
-  for (let i = 0; i < videoIDs.length; i += 50) {
-    const batch = videoIDs.slice(i, i + 50);
-    let data;
-    try {
-      data = await api("videos", {
-        part: "snippet,liveStreamingDetails",
-        id: batch.join(","),
-      });
-    } catch (err) {
-      console.warn(`videos.list batch failed: ${err.message}`);
-      continue;
+    const reason = data.error?.errors?.[0]?.reason;
+    if (path === "playlistItems" && ["playlistNotFound", "playlistItemsNotAccessible", "playlistForbidden"].includes(reason)) {
+      return [];
     }
-    for (const v of data.items ?? []) {
-      const isLive = v.snippet?.liveBroadcastContent === "live";
-      if (!isLive) continue;
-      const viewersRaw = v.liveStreamingDetails?.concurrentViewers;
-      result.set(v.id, {
-        live: true,
-        viewers: viewersRaw != null ? Number(viewersRaw) : null,
-        title: v.snippet?.title ?? null,
-      });
+    throw new Error(`YouTube ${path}: HTTP ${res.status} (${reason})`);
+  }
+  if (!Array.isArray(data.items)) throw new Error(`Missing ${path} response`);
+  return data.items;
+}
+
+async function batched(request, path, part, ids) {
+  const result = new Map();
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    for (const item of await request(path, { part, id: batch.join(",") })) {
+      if (batch.includes(item.id)) result.set(item.id, item);
     }
   }
   return result;
 }
 
-async function main() {
-  if (!API_KEY) {
-    console.error("YOUTUBE_API_KEY is not set — writing empty snapshot.");
-    await writeFile(
-      LIVE_OUTPUT_PATH,
-      JSON.stringify({ generatedAt: new Date().toISOString(), streams: {} }, null, 2)
-    );
-    await writeFile(ALIAS_OUTPUT_PATH, JSON.stringify({ map: {} }, null, 2));
-    return;
-  }
-
-  const catalog = JSON.parse(await readFile(CATALOG_PATH, "utf8"));
-  const entries = Array.isArray(catalog) ? catalog : catalog.channels ?? [];
-
-  const aliasMap = {};
-  const resolved = []; // { twitchLogin, channelID }
-  for (const entry of entries) {
-    const twitchLogin = (entry.twitchLogin ?? "").trim().toLowerCase();
-    if (!twitchLogin) continue;
-    const channelID = await resolveChannelID(entry);
-    if (!channelID) continue;
-    aliasMap[twitchLogin] = channelID;
-    resolved.push({ twitchLogin, channelID });
-  }
-
-  // Discover candidate videos, then confirm live + viewers in one batched pass.
-  const channelVideos = new Map(); // channelID -> [videoId]
-  const allVideoIDs = [];
-  for (const { channelID } of resolved) {
-    const ids = await recentVideoIDs(channelID);
-    channelVideos.set(channelID, ids);
-    allVideoIDs.push(...ids);
-  }
-
-  const details = await liveVideoDetails(allVideoIDs);
-
-  const streams = {};
-  for (const { channelID } of resolved) {
-    const ids = channelVideos.get(channelID) ?? [];
-    const liveID = ids.find((id) => details.has(id));
-    if (!liveID) continue;
-    const d = details.get(liveID);
-    streams[channelID] = {
-      live: true,
-      viewers: d.viewers,
-      videoId: liveID,
-      title: d.title,
-    };
-  }
-
-  await writeFile(
-    LIVE_OUTPUT_PATH,
-    JSON.stringify({ generatedAt: new Date().toISOString(), streams }, null, 2)
-  );
-  await writeFile(ALIAS_OUTPUT_PATH, JSON.stringify({ map: aliasMap }, null, 2));
-
-  console.log(
-    `Tracked ${resolved.length} channels, ${Object.keys(streams).length} live now.`
-  );
+function linksTwitch(description, login) {
+  const urls = description?.matchAll(/(?:^|[\s([])https?:\/\/(?:www\.)?twitch\.tv\/([a-z0-9_]+)(?:\/)?(?=[?#\s)\]]|$)/gi);
+  const names = new Set(Array.from(urls ?? [], match => match[1].toLowerCase()));
+  return names.size === 1 && names.has(login);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+function isLive(video, now) {
+  const details = video.liveStreamingDetails;
+  return video.snippet.liveBroadcastContent === "live" && !details?.actualEndTime
+    && Date.parse(details?.actualStartTime) <= now;
+}
+
+export async function generate(catalog, directory, previous, now, load = api) {
+  if (!directory.youtube.length && Object.keys(previous.confirmed ?? {}).length) {
+    throw new Error("Missing creator directory");
+  }
+  let requests = 0;
+  const request = (path, params) => {
+    if (++requests > requestLimit) throw new Error("YouTube refresh request budget exceeded");
+    return load(path, params);
+  };
+  const curated = new Map();
+  for (const entry of catalog.channels) {
+    const login = entry.twitchLogin.trim().toLowerCase();
+    let id = entry.youtubeChannelId?.trim();
+    if (!id && entry.youtubeHandle) {
+      const items = await request("channels", { part: "id", forHandle: entry.youtubeHandle.replace(/^@/, "") });
+      id = items[0]?.id;
+    }
+    if (!/^[a-z0-9_]{1,25}$/.test(login) || curated.has(login) || !channelID.test(id)) {
+      throw new Error(`Invalid or duplicate curated channel for ${login}`);
+    }
+    curated.set(login, id);
+  }
+  const reserved = new Set(curated.values());
+  if (!reserved.size || reserved.size !== curated.size) throw new Error("Empty or ambiguous curated catalog");
+  // Budget for a playlist per channel plus full batches of handles and videos.
+  let limit = channelLimit;
+  while (requests + limit + Math.ceil(limit / 50) + Math.ceil(limit * videosPerChannel / 50) > requestLimit) limit--;
+  if (reserved.size > limit) throw new Error("Curated catalog exceeds the refresh budget");
+  const eligible = directory.youtube.filter(({ login, ids }) =>
+    !curated.has(login) && ids.length && ids.length <= limit - reserved.size
+    && ids.every(id => channelID.test(id) && !reserved.has(id)));
+  const confirmed = new Map();
+  for (const { login, ids } of eligible) {
+    const saved = previous.confirmed?.[login];
+    if (saved && ids.includes(saved.id) && Number.isFinite(saved.at) && saved.at <= now && now - saved.at < maxAge) {
+      confirmed.set(login, saved);
+    }
+  }
+
+  // A persistent cursor makes progress even when scheduled runs are delayed.
+  const start = Math.max(0, eligible.findIndex(entry => entry.login > (previous.through ?? "")));
+  const batch = [];
+  const ids = [...reserved];
+  for (const entry of eligible.slice(start)) {
+    if (ids.length + entry.ids.length > limit) break;
+    ids.push(...entry.ids);
+    batch.push(entry);
+  }
+  const handles = await batched(request, "channels", "snippet",
+    batch.filter(entry => entry.links.some(link => link.startsWith("@"))).flatMap(entry => entry.ids));
+  const uploads = new Map();
+  for (const id of ids) {
+    const items = await request("playlistItems", {
+      part: "contentDetails", maxResults: String(videosPerChannel), playlistId: `UU${id.slice(2)}`,
+    });
+    uploads.set(id, items.map(item => item.contentDetails?.videoId).filter(Boolean));
+  }
+  const details = await batched(request, "videos", "snippet,liveStreamingDetails", [...new Set([...uploads.values()].flat())]);
+  const videos = id => uploads.get(id).map(key => details.get(key)).filter(v => v?.snippet?.channelId === id);
+  for (const { login, ids, links } of batch) {
+    const streaming = new Map();
+    for (const id of ids) {
+      const linked = links.includes(id) || links.includes(handles.get(id)?.snippet?.customUrl?.toLowerCase());
+      for (const video of videos(id)) {
+        const started = Date.parse(video.liveStreamingDetails?.actualStartTime);
+        const at = isLive(video, now) ? now : Date.parse(video.liveStreamingDetails?.actualEndTime);
+        if (!(started <= at && at <= now && now - at < maxAge)) continue;
+        if (!linked && !linksTwitch(video.snippet.description, login)) continue;
+        streaming.set(id, Math.max(at, streaming.get(id) ?? 0));
+      }
+    }
+    if (streaming.size === 1) {
+      const [[id, at]] = streaming;
+      confirmed.set(login, { id, at });
+    } else if (streaming.size > 1) confirmed.delete(login);
+  }
+
+  // Only curated channels are polled every run. A rotating discovery sample
+  // must never become a stale live indicator for a learned channel.
+  const streams = {};
+  for (const id of reserved) {
+    const video = videos(id).find(video => isLive(video, now));
+    if (!video) continue;
+    const count = video.liveStreamingDetails?.concurrentViewers;
+    streams[id] = { live: true, viewers: count == null ? null : Number(count),
+      videoId: video.id, title: video.snippet.title ?? null };
+  }
+  const map = Object.fromEntries([...curated, ...Array.from(confirmed, ([login, entry]) => [login, entry.id])]);
+  return {
+    snapshot: { generatedAt: new Date(now).toISOString(), streams },
+    aliases: { map },
+    state: { through: batch.at(-1)?.login ?? "", confirmed: Object.fromEntries(confirmed) },
+    requests,
+  };
+}
+
+async function main() {
+  if (!process.env.YOUTUBE_API_KEY) throw new Error("YOUTUBE_API_KEY missing; retaining published data");
+  const read = async path => JSON.parse(await readFile(path, "utf8"));
+  const catalog = await read("tools/youtube-live/channels.json");
+  const directory = process.env.CREATOR_DIRECTORY_INPUT
+    ? await read(process.env.CREATOR_DIRECTORY_INPUT) : { youtube: [] };
+  const previous = process.env.DISCOVERY_INPUT ? await read(process.env.DISCOVERY_INPUT) : {};
+  if (process.env.CREATOR_DIRECTORY_INPUT && !directory.youtube.length) throw new Error("Empty creator directory");
+  const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, Date.now());
+  await writeFile(process.env.YOUTUBE_LIVE_OUTPUT ?? "youtube-live.json", JSON.stringify(snapshot));
+  await writeFile(process.env.TWITCH_YOUTUBE_ALIASES_OUTPUT ?? "twitch-youtube-aliases.json", JSON.stringify(aliases));
+  await writeFile(process.env.DISCOVERY_OUTPUT ?? "youtube-discovery.json", JSON.stringify(state));
+  console.log(`${Object.keys(aliases.map).length} links, ${Object.keys(snapshot.streams).length} live in snapshot, ${requests} API calls.`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

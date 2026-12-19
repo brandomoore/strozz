@@ -81,8 +81,12 @@ enum AltSourceService {
   // MARK: - Video resolution
 
   static func resolveLiveVideoID(from input: String) async throws -> String {
+    try await resolveLiveBroadcast(from: input).id
+  }
+
+  static func resolveLiveBroadcast(from input: String) async throws -> (id: String, viewers: Int?) {
     let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let direct = extractVideoID(from: trimmed) { return direct }
+    if let direct = extractVideoID(from: trimmed) { return (direct, nil) }
 
     guard !trimmed.isEmpty, let lookup = liveLookupURL(from: trimmed) else {
       throw ResolutionError.invalidTarget
@@ -96,21 +100,27 @@ enum AltSourceService {
     let (data, response) = try await NetworkClient.api.data(for: request)
     try validate(response)
 
-    return try liveVideoID(in: String(decoding: data, as: UTF8.self), finalURL: response.url)
+    try Task.checkCancellation()
+    let html = String(decoding: data, as: UTF8.self)
+    let channel = CreatorSourceResolver.youtubeTarget(lookup.absoluteString)
+    let id = try liveVideoID(in: html, finalURL: response.url, expectedChannel: channel)
+    return (id, channel == nil ? nil : YouTubeConcurrentViewersService.liveViewerCount(in: html))
   }
 
-  static func liveVideoID(in html: String, finalURL: URL?) throws -> String {
-    // A watch redirect is only a candidate; the native response must still
-    // confirm its identity and current live status before any item is created.
-    if let finalURL, let id = extractVideoID(from: finalURL.absoluteString) {
-      return id
-    }
+  static func liveVideoID(in html: String, finalURL: URL?, expectedChannel: String? = nil) throws -> String {
+    let redirect = finalURL.flatMap { extractVideoID(from: $0.absoluteString) }
+    if expectedChannel == nil, let redirect { return redirect }
     let response = try initialPlayerResponse(in: html)
     guard response.isLiveNow,
       let id = response.videoDetails?.videoId,
       id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil
     else {
       throw ResolutionError.noLiveVideo
+    }
+    if let redirect, redirect != id { throw ResolutionError.videoMismatch }
+    // Directory handles are resolved to case-sensitive channel IDs before publication.
+    if let expectedChannel, !expectedChannel.hasPrefix("@"), response.videoDetails?.channelId != expectedChannel {
+      throw ResolutionError.videoMismatch
     }
     return id
   }
@@ -213,6 +223,7 @@ enum AltSourceService {
     struct StreamingData: Decodable { var hlsManifestUrl: String? }
     struct VideoDetails: Decodable {
       var videoId: String?
+      var channelId: String?
       var isLive: Bool?
       var isUpcoming: Bool?
       var isPostLiveDvr: Bool?

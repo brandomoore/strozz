@@ -5,10 +5,7 @@ name: Refresh YouTube live snapshot
 # from raw.githubusercontent.com. Lets a stream card show a streamer's YouTube
 # presence next to Twitch without any per-device YouTube API calls.
 #
-# Quota is per-project, so this single job replaces N per-user calls. Tune the
-# cron to your catalog size: cost ≈ a few hundred units/run for ~150 channels
-# against the 10k/day default. Requires a YOUTUBE_API_KEY repo secret (a plain
-# YouTube Data API key — no OAuth); without it the job writes valid empty files.
+# At most 160 one-unit requests/run (7,680 per 48 scheduled runs).
 
 on:
   schedule:
@@ -19,12 +16,13 @@ permissions:
   contents: write # push the regenerated files to the `data` branch
 
 concurrency:
-  group: youtube-live
-  cancel-in-progress: true
+  group: creator-directory
+  cancel-in-progress: false
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,43 +30,52 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
+
+      - run: node --test tools/creator-directory/*.test.mjs tools/youtube-live/*.test.mjs
+      - name: Checkout published data
+        uses: actions/checkout@v4
+        with:
+          ref: data
+          path: published
+      - name: Preview fresh candidates on non-main dispatches
+        if: github.ref != 'refs/heads/main'
+        env:
+          CREATOR_DIRECTORY_OUTPUT: published/creator-directory.json
+          KICK_ALIASES_OUTPUT: ${{ runner.temp }}/kick-aliases.json
+        run: node tools/creator-directory/generate.mjs
+      - name: Read weekly candidates and previous discovery cursor
+        run: |
+          set -euo pipefail
+          if [[ -f published/creator-directory.json ]]; then
+            echo "CREATOR_DIRECTORY_INPUT=published/creator-directory.json" >> "$GITHUB_ENV"
+          fi
+          if [[ -f published/youtube-discovery.json ]]; then
+            echo "DISCOVERY_INPUT=published/youtube-discovery.json" >> "$GITHUB_ENV"
+          fi
 
       - name: Generate snapshot
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YOUTUBE_LIVE_OUTPUT: ${{ runner.temp }}/youtube-live.json
           TWITCH_YOUTUBE_ALIASES_OUTPUT: ${{ runner.temp }}/twitch-youtube-aliases.json
+          DISCOVERY_OUTPUT: ${{ runner.temp }}/youtube-discovery.json
         run: node tools/youtube-live/generate.mjs
 
       - name: Publish to data branch
+        if: github.ref == 'refs/heads/main'
+        working-directory: published
         env:
           LIVE_OUTPUT: ${{ runner.temp }}/youtube-live.json
           ALIAS_OUTPUT: ${{ runner.temp }}/twitch-youtube-aliases.json
+          DISCOVERY_OUTPUT: ${{ runner.temp }}/youtube-discovery.json
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Work in a throwaway worktree so we never disturb the current branch.
-          tmp="$(mktemp -d)"
-          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
-            git fetch origin data
-            git worktree add "$tmp" origin/data
-            git -C "$tmp" checkout -B data
-          else
-            git worktree add --detach "$tmp"
-            git -C "$tmp" checkout --orphan data
-            git -C "$tmp" rm -rf . >/dev/null 2>&1 || true
-          fi
-
-          cp "$LIVE_OUTPUT" "$tmp/youtube-live.json"
-          cp "$ALIAS_OUTPUT" "$tmp/twitch-youtube-aliases.json"
-          git -C "$tmp" add youtube-live.json twitch-youtube-aliases.json
-          if git -C "$tmp" diff --cached --quiet; then
-            echo "No changes to publish."
-          else
-            git -C "$tmp" commit -m "chore: refresh YouTube live snapshot"
-            git -C "$tmp" push origin data
-          fi
-          git worktree remove --force "$tmp"
+          cp "$LIVE_OUTPUT" "$ALIAS_OUTPUT" "$DISCOVERY_OUTPUT" .
+          git add youtube-live.json twitch-youtube-aliases.json youtube-discovery.json
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: refresh YouTube live snapshot"
+          git push origin HEAD:data

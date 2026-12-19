@@ -23,6 +23,28 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
     XCTAssertNil(updated["unverified"])
   }
 
+  func testLinkedChannelRequiresItsOwnLivePlayerEvenAfterWatchRedirect() throws {
+    let channel = "UCbJ-1yM55NHrR1GS9hhPuvg"
+    let redirect = URL(string: "https://www.youtube.com/watch?v=abcdefghijk")
+    let html = #"""
+      var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","channelId":"\#(channel)","isLive":true}};
+      {"originalViewCount":"196"}
+      """#
+    XCTAssertEqual(try AltSourceService.liveVideoID(in: html, finalURL: redirect, expectedChannel: channel), "abcdefghijk")
+    XCTAssertEqual(YouTubeConcurrentViewersService.liveViewerCount(in: html), 196)
+    XCTAssertThrowsError(try AltSourceService.liveVideoID(
+      in: html, finalURL: redirect, expectedChannel: "UC" + channel.dropFirst(2).lowercased()))
+    let other = URL(string: "https://www.youtube.com/watch?v=otherlive12")
+    XCTAssertThrowsError(try AltSourceService.liveVideoID(in: html, finalURL: other, expectedChannel: channel))
+    for invalid in [
+      html.replacingOccurrences(of: "channelId", with: "missing"),
+      html.replacingOccurrences(of: "true", with: "false"),
+      #"{"videoId":"abcdefghijk","isLiveNow":true}"#,
+    ] {
+      XCTAssertThrowsError(try AltSourceService.liveVideoID(in: invalid, finalURL: redirect, expectedChannel: channel))
+    }
+  }
+
   private var bootstrapHTML: String {
     #"""
       {"continuation":"unrelated","INNERTUBE_API_KEY":"test\u0026key",

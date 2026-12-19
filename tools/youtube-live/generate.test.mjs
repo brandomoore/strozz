@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { generate } from "./generate.mjs";
+
+const now = Date.parse("2026-12-01T12:00:00Z");
+const date = ms => new Date(now - ms).toISOString();
+const channel = n => `UC${String(n).padStart(22, "0")}`;
+const curated = { channels: [{ twitchLogin: "manual", youtubeChannelId: channel(0) }] };
+const candidate = (login, n, links = []) => ({ login, ids: [channel(n)], links });
+
+function mockAPI(videos, handles = {}) {
+  return async (path, params) => {
+    if (path === "playlistItems") {
+      const owner = `UC${params.playlistId.slice(2)}`;
+      return videos.filter(v => v.playlist === owner).map(v => ({ contentDetails: { videoId: v.id } }));
+    }
+    const ids = params.id.split(",");
+    if (path === "channels") return ids.map(id => ({ id, snippet: { customUrl: handles[id] } }));
+    assert.equal(path, "videos");
+    return videos.filter(v => ids.includes(v.id));
+  };
+}
+
+function live(n, description = "") {
+  return { playlist: channel(n), id: `video${n}`,
+    snippet: { channelId: channel(n), liveBroadcastContent: "live", description },
+    liveStreamingDetails: { actualStartTime: date(5000), concurrentViewers: "123" } };
+}
+
+test("a directory row needs a creator cross-link and a broadcast owned by the channel", async () => {
+  const youtube = [
+    candidate("creator", 1, ["@owner"]), candidate("other", 2), candidate("unlinked", 3),
+    candidate("wrong", 4, [channel(4)]), candidate("conflict", 5), candidate("manual", 6, [channel(6)]),
+    candidate("duplicate", 0, [channel(0)]),
+  ];
+  const wrong = live(4);
+  wrong.snippet.channelId = channel(1);
+  const load = mockAPI([live(0), live(1), live(2, "Watch https://twitch.tv/Other/"), live(3), wrong,
+    live(5, "https://twitch.tv/conflict https://twitch.tv/other"), live(6)], { [channel(1)]: "@Owner" });
+  const { aliases, snapshot } = await generate(curated, { youtube }, {}, now, load);
+  assert.deepEqual(aliases.map, { manual: channel(0), creator: channel(1), other: channel(2) });
+  assert.deepEqual(snapshot.streams, { [channel(0)]: { live: true, viewers: 123, videoId: "video0", title: null } });
+});
+
+test("recent ended streams establish identity, not live status; ambiguous or expired links disappear", async () => {
+  const youtube = [{ login: "dual", ids: [channel(1), channel(2)], links: [channel(1), channel(2)] },
+    candidate("expired", 3), candidate("recent", 4, [channel(4)]), candidate("future", 5, [channel(5)])];
+  const previous = { confirmed: { dual: { id: channel(1), at: now }, expired: { id: channel(3), at: now - 31 * 86400_000 } } };
+  const ended = [live(0), live(4)];
+  for (const item of ended) item.liveStreamingDetails.actualEndTime = date(1000);
+  const future = live(5);
+  future.liveStreamingDetails.actualStartTime = date(-5000);
+  const { aliases, snapshot, state } = await generate(curated, { youtube }, previous, now,
+    mockAPI([...ended, live(1), live(2), future]));
+  assert.deepEqual(aliases.map, { manual: channel(0), recent: channel(4) });
+  assert.deepEqual(snapshot.streams, {});
+  assert.equal(state.confirmed.recent.at, now - 1000);
+});
+
+test("rotation wraps, keeps whole creators together and budgets curated handle resolution", async () => {
+  const catalog = { channels: Array.from({ length: 40 }, (_, i) => ({ twitchLogin: `seed${i}`, youtubeHandle: `@${i}` })) };
+  const youtube = Array.from({ length: 160 }, (_, i) => ({
+    login: `user${1000 + i}`, ids: [channel(1000 + i), channel(2000 + i)], links: ["@creator"],
+  }));
+  let state = {};
+  const visited = new Set();
+  for (let iteration = 0; iteration < 6; iteration++) {
+    const batch = new Set();
+    let calls = 0;
+    const result = await generate(catalog, { youtube }, state, now, async (path, params) => {
+      calls++;
+      if (params.forHandle) return [{ id: channel(params.forHandle) }];
+      if (path !== "playlistItems") return [];
+      batch.add(`UC${params.playlistId.slice(2)}`);
+      return Array.from({ length: 5 }, (_, i) => ({ contentDetails: { videoId: `${params.playlistId}-${i}` } }));
+    });
+    assert.ok(calls <= 160);
+    assert.equal(calls, result.requests);
+    assert.ok(batch.has(channel(0)));
+    for (const { ids, login } of youtube) {
+      assert.equal(batch.has(ids[0]), batch.has(ids[1]));
+      if (batch.has(ids[0])) visited.add(login);
+    }
+    if (result.state.through < state.through) break;
+    state = result.state;
+  }
+  assert.equal(visited.size, youtube.length);
+});
+
+test("catalog failures do not become successful empty downloads", async () => {
+  await assert.rejects(generate({ channels: [] }, { youtube: [] }, {}, now), /Empty/);
+  await assert.rejects(generate(curated, { youtube: [] }, { confirmed: { user: {} } }, now), /Missing/);
+  await assert.rejects(generate(curated, { youtube: [] }, {}, now, async () => { throw new Error("offline"); }), /offline/);
+});

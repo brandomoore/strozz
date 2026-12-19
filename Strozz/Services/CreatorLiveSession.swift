@@ -44,9 +44,10 @@ enum CreatorSourceResolver {
   static func resolve(_ root: PlatformLiveTarget) async throws -> CreatorLiveSources {
     let selection = StreamPlatformPreferences.shared.selection
     let kickAliases = KickAliasService()
-    let youtubeAliases = TwitchYouTubeAliasService()
-    await kickAliases.refreshIfNeeded()
+    let youtubeAliases = TwitchYouTubeAliasService.shared
+    async let kickReady: Void = kickAliases.refreshIfNeeded()
     await youtubeAliases.refreshIfNeeded()
+    await kickReady
     try Task.checkCancellation()
     var result = CreatorLiveSources(root: root)
     switch root.platform {
@@ -96,10 +97,20 @@ enum CreatorSourceResolver {
 
   static func uniqueKey(for value: String, in aliases: [String: String], youtube: Bool = false) -> String? {
     guard let expected = youtube ? youtubeTarget(value) : value.lowercased() else { return nil }
-    let matches = aliases.filter {
-      (youtube ? youtubeTarget($0.value) : $0.value.lowercased()) == expected
-    }.keys
-    return matches.count == 1 ? matches.first : nil
+    var match: String?
+    for (login, alias) in aliases {
+      // Downloaded YouTube IDs are already canonical; avoid a regex per creator.
+      let key: String?
+      if youtube {
+        key = alias.hasPrefix("UC") ? alias : youtubeTarget(alias)
+      } else {
+        key = alias.lowercased()
+      }
+      guard key == expected else { continue }
+      guard match == nil else { return nil }
+      match = login
+    }
+    return match
   }
 
   static func kickTarget(_ input: String) -> String? {
@@ -547,8 +558,7 @@ final class CreatorLiveSession {
 
   static func youtubeViewers(_ channel: String) async -> CreatorViewerSnapshot {
     do {
-      let videoID = try await AltSourceService.resolveLiveVideoID(from: channel)
-      if let count = await YouTubeConcurrentViewersService.fetchConcurrentViewers(videoID: videoID) {
+      if let count = try await YouTubeConcurrentViewersService.channelViewers(channel) {
         return .live(count)
       }
     } catch AltSourceService.ResolutionError.noLiveVideo {

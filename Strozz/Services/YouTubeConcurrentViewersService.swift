@@ -24,7 +24,7 @@ final class YouTubeConcurrentViewersService {
     case video(String), channel(String)
   }
 
-  private let aliases = TwitchYouTubeAliasService()
+  private let aliases = TwitchYouTubeAliasService.shared
   private let live = YouTubeLiveSnapshotService()
   private let kick: KickDiscoveryService
   private let fetch: @Sendable (Target) async -> Int?
@@ -134,10 +134,15 @@ final class YouTubeConcurrentViewersService {
   private nonisolated static func lookup(_ target: Target) async -> Int? {
     switch target {
     case .video(let id): return await fetchConcurrentViewers(videoID: id)
-    case .channel(let channel):
-      guard let id = try? await AltSourceService.resolveLiveVideoID(from: channel), !Task.isCancelled else { return nil }
-      return await fetchConcurrentViewers(videoID: id)
+    case .channel(let channel): return try? await channelViewers(channel)
     }
+  }
+
+  nonisolated static func channelViewers(_ channel: String) async throws -> Int? {
+    let broadcast = try await AltSourceService.resolveLiveBroadcast(from: channel)
+    try Task.checkCancellation()
+    if let viewers = broadcast.viewers { return viewers }
+    return await fetchConcurrentViewers(videoID: broadcast.id)
   }
 
   // MARK: - Watch-page scrape
@@ -165,6 +170,11 @@ final class YouTubeConcurrentViewersService {
   /// live watch page even for streamers absent from the shared alias snapshot.
   nonisolated static func concurrentViewers(inWatchHTML html: String) -> Int? {
     guard firstMatch(in: html, pattern: "\"isLiveNow\":true") != nil else { return nil }
+    return liveViewerCount(in: html)
+  }
+
+  /// Only after the player has confirmed a live broadcast, never a VOD.
+  nonisolated static func liveViewerCount(in html: String) -> Int? {
     if let raw = firstMatch(in: html, pattern: "\"originalViewCount\":\"([0-9]+)\""),
       let value = Int(raw) {
       return value

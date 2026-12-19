@@ -1,34 +1,48 @@
-# YouTube live snapshot
+# Creator links and YouTube live snapshot
 
-Publishes two files to the `data` branch so both apps can show a streamer's
-**YouTube** presence next to their Twitch stream — one combined card per
-streamer with a Twitch logo + viewers and a YouTube logo + viewers.
+GitHub Actions publishes three small files to the `data` branch for tvOS and iOS:
 
 - `youtube-live.json` — which tracked YouTube channels are live right now and
   their concurrent viewers. Downloaded by `YouTubeLiveSnapshotService`.
 - `twitch-youtube-aliases.json` — Twitch login → YouTube channel ID. Downloaded
   by `TwitchYouTubeAliasService`.
+- `kick-aliases.json` — Twitch login → Kick slug. Downloaded by `KickAliasService`.
 
 ## Why a backend (not per-device API calls)
 
 YouTube Data API quota is **per Google Cloud project** — shared by every user of
 the app, not per device or per IP. So if each Apple TV called the API directly,
 thousands of users would exhaust the daily quota instantly. Instead, this job
-checks a shared catalog and publishes static JSON. The apps can also check
-public YouTube pages directly for live counts and chat when a verified
-channel isn't covered by the snapshot.
+checks a shared catalog. Neither the directory sources nor the job receive
+anyone's follows or watch history. Home does not wait for discovery. The apps
+cache the alias files, check for updates daily, and can check a linked
+channel's public live page for visible cards and active chat. A linked channel
+ID must match the live player, not a recommendation. Saved player links take
+precedence over automatic discovery.
 
-## How it works (quota-cheap)
+## How discovery works
 
-For each catalogued channel:
-1. Resolve `@handle` → channel ID (`channels.list`, when an ID isn't given).
-2. Read recent uploads from the deterministic uploads playlist
-   (`UU` + channelId.slice(2)) via `playlistItems.list` — **1 unit/channel**.
-3. Confirm live + read `concurrentViewers` with batched
-   `videos.list(part=snippet,liveStreamingDetails)` — **1 unit / 50 videos**.
+Weekly, `tools/creator-directory/generate.mjs` joins CC0 account identifiers from
+[Wikidata](https://www.wikidata.org/) and [Verified Handles](https://verifiedhandles.org/).
+The latter also imports Wikidata, so agreement isn't independent confirmation.
+The job rejects conflicting owners and checks public Twitch profile links.
+Kick requires one matching Kick link; `Strozz/Resources/KickAliases.json` reserves
+manually verified pairs. `creator-directory.json` contains YouTube candidates,
+not verified links. The apps never fetch it or the `youtube-discovery.json` cursor.
 
-Cost ≈ a few hundred units per run for ~150 channels (10k/day default). Tune the
-cron in `.github/workflows/youtube-live.yml` to your catalog size.
+Every 30 minutes, `generate.mjs` checks the curated catalog and rotates through
+whole creators, up to 120 channels total. It uses `channels.list` for handles,
+`playlistItems.list` for five recent uploads per channel, and `videos.list`
+in batches of 50. A candidate needs its own live or recently ended broadcast
+and either a matching Twitch profile link or a broadcast description linking
+back to the Twitch login. Multiple qualifying channels are left unresolved.
+Learned links expire after 30 days without broadcast evidence. Only curated
+channels contribute to the live snapshot; a replay never counts as live.
+Missing directory entries, private broadcasts and infrequent streams can be missed.
+
+The job caps all YouTube requests at 160 one-unit calls per run (7,680 for
+48 runs, against the default 10,000 daily quota). Manual runs share that quota.
+There is no paid directory, model inference or per-device API key.
 
 ## Setup
 
@@ -36,8 +50,17 @@ cron in `.github/workflows/youtube-live.yml` to your catalog size.
    key** (no OAuth needed — this reads only public live data).
 2. Add it as a repo secret named **`YOUTUBE_API_KEY`**.
 3. Populate `channels.json` with dual-platform streamers (see the `_comment`).
-4. The workflow runs on a schedule and on manual dispatch. Without the secret it
-   still writes valid empty files, so the app degrades gracefully.
+4. The workflows use the existing `data` branch. Only `main` publishes.
+   Dispatch **Refresh YouTube live snapshot** on a feature branch to try both
+   generators without publishing. A missing key or failed refresh leaves
+   published files intact. Before the first directory import, the snapshot
+   uses just the curated catalog.
+
+Run offline checks with Node 22:
+
+```sh
+node --test tools/creator-directory/*.test.mjs tools/youtube-live/*.test.mjs
+```
 
 ## Catalog format
 

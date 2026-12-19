@@ -5,9 +5,8 @@ import Observation
 /// A matching handle alone is not evidence; each entry is an explicit link.
 /// Examples include Twitch `zackrawrr` → Kick `asmongold` and `xqc` → `xqc`.
 ///
-/// Mirrors `StreamerAffinityService`: a monthly GitHub Action regenerates the
-/// table from the current top streamers (model-suggested, validated against
-/// Kick) and publishes a static JSON to the `data` branch. The app only ever
+/// A weekly GitHub Action checks directory candidates against creator-published
+/// Kick links and publishes a static JSON to the `data` branch. The app only ever
 /// **downloads a public static file** — it never uploads what the viewer is
 /// watching — preserving the "Data Not Collected" privacy posture.
 ///
@@ -25,7 +24,7 @@ final class KickAliasService {
   private static let cacheFileName = "KickAliases.cache.json"
   private static let etagDefaultsKey = PersistenceKey.kickAliasETag
   private static let lastFetchDefaultsKey = PersistenceKey.kickAliasLastFetch
-  /// Don't re-check the remote more than once a day; the data changes monthly.
+  /// Don't re-check the remote more than once a day.
   private static let minFetchInterval: TimeInterval = 24 * 3600
 
   /// Lowercased Twitch login -> Kick slug.

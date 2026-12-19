@@ -113,6 +113,10 @@ extension ChatService {
     if let direct = Self.extractYouTubeVideoID(from: input) {
       return direct
     }
+    // A channel page can contain unrelated recommendations when offline.
+    if let channel = CreatorSourceResolver.youtubeTarget(input) {
+      return try? await AltSourceService.resolveLiveVideoID(from: channel)
+    }
 
     guard let liveURL = Self.makeYouTubeLiveLookupURL(from: input) else {
       return nil
