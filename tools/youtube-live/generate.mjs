@@ -39,10 +39,13 @@ async function batched(request, path, part, ids) {
   return result;
 }
 
-function linksTwitch(description, login) {
-  const urls = description?.matchAll(/(?:^|[\s([])https?:\/\/(?:www\.)?twitch\.tv\/([a-z0-9_]+)(?:\/)?(?=[?#\s)\]]|$)/gi);
-  const names = new Set(Array.from(urls ?? [], match => match[1].toLowerCase()));
-  return names.size === 1 && names.has(login);
+function creatorLinks(descriptions) {
+  const twitch = new Set(), kick = new Set();
+  const urls = descriptions.join("\n").matchAll(/(?:^|[\s([])(?:https?:\/\/)?(?:www\.)?(twitch\.tv|kick\.com)\/([\w-]+)\/?(?=[?#\s)\]]|$)/gi);
+  for (const [, host, name] of urls) {
+    (host.toLowerCase() === "twitch.tv" ? twitch : kick).add(name.toLowerCase());
+  }
+  return { twitch, kick };
 }
 
 function isLive(video, now) {
@@ -75,7 +78,7 @@ export async function generate(catalog, directory, previous, now, load = api) {
   }
   const reserved = new Set(curated.values());
   if (!reserved.size || reserved.size !== curated.size) throw new Error("Empty or ambiguous curated catalog");
-  // Budget for a playlist per channel plus full batches of handles and videos.
+  // Budget for a playlist per channel plus full batches of profiles and videos.
   let limit = channelLimit;
   while (requests + limit + Math.ceil(limit / 50) + Math.ceil(limit * videosPerChannel / 50) > requestLimit) limit--;
   if (reserved.size > limit) throw new Error("Curated catalog exceeds the refresh budget");
@@ -99,8 +102,7 @@ export async function generate(catalog, directory, previous, now, load = api) {
     ids.push(...entry.ids);
     batch.push(entry);
   }
-  const handles = await batched(request, "channels", "snippet",
-    batch.filter(entry => entry.links.some(link => link.startsWith("@"))).flatMap(entry => entry.ids));
+  const profiles = await batched(request, "channels", "snippet", batch.flatMap(entry => entry.ids));
   const uploads = new Map();
   for (const id of ids) {
     const items = await request("playlistItems", {
@@ -110,22 +112,29 @@ export async function generate(catalog, directory, previous, now, load = api) {
   }
   const details = await batched(request, "videos", "snippet,liveStreamingDetails", [...new Set([...uploads.values()].flat())]);
   const videos = id => uploads.get(id).map(key => details.get(key)).filter(v => v?.snippet?.channelId === id);
-  for (const { login, ids, links } of batch) {
-    const streaming = new Map();
+  for (const { login, ids, kick } of batch) {
+    const streaming = [];
     for (const id of ids) {
-      const linked = links.includes(id) || links.includes(handles.get(id)?.snippet?.customUrl?.toLowerCase());
+      const descriptions = [profiles.get(id)?.snippet?.description];
+      let latest = 0;
       for (const video of videos(id)) {
         const started = Date.parse(video.liveStreamingDetails?.actualStartTime);
         const at = isLive(video, now) ? now : Date.parse(video.liveStreamingDetails?.actualEndTime);
         if (!(started <= at && at <= now && now - at < maxAge)) continue;
-        if (!linked && !linksTwitch(video.snippet.description, login)) continue;
-        streaming.set(id, Math.max(at, streaming.get(id) ?? 0));
+        descriptions.push(video.snippet.description);
+        latest = Math.max(latest, at);
       }
+      if (!latest) continue;
+      const links = creatorLinks(descriptions);
+      if (links.twitch.size !== 1 || !links.twitch.has(login)) {
+        if (confirmed.get(login)?.id === id) confirmed.delete(login);
+        continue;
+      }
+      const linkedKick = kick && links.kick.size === 1 && links.kick.has(kick);
+      streaming.push({ id, at: latest, ...(linkedKick && { kick }) });
     }
-    if (streaming.size === 1) {
-      const [[id, at]] = streaming;
-      confirmed.set(login, { id, at });
-    } else if (streaming.size > 1) confirmed.delete(login);
+    if (streaming.length === 1) confirmed.set(login, streaming[0]);
+    else if (streaming.length > 1) confirmed.delete(login);
   }
 
   // Only curated channels are polled every run. A rotating discovery sample
@@ -147,6 +156,17 @@ export async function generate(catalog, directory, previous, now, load = api) {
   };
 }
 
+export function kickAliases(seed, directory, state) {
+  const map = new Map(Object.entries(seed));
+  const reserved = new Set(map.values());
+  for (const { login, kick } of directory.youtube) {
+    if (kick && state.confirmed[login]?.kick === kick && !map.has(login) && !reserved.has(kick)) {
+      map.set(login, kick);
+    }
+  }
+  return Object.fromEntries(map);
+}
+
 async function main() {
   if (!process.env.YOUTUBE_API_KEY) throw new Error("YOUTUBE_API_KEY missing; retaining published data");
   const read = async path => JSON.parse(await readFile(path, "utf8"));
@@ -156,10 +176,14 @@ async function main() {
   const previous = process.env.DISCOVERY_INPUT ? await read(process.env.DISCOVERY_INPUT) : {};
   if (process.env.CREATOR_DIRECTORY_INPUT && !directory.youtube.length) throw new Error("Empty creator directory");
   const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, Date.now());
+  const seed = await read("Strozz/Resources/KickAliases.json");
+  const kick = kickAliases(seed.map, directory, state);
+  await writeFile(process.env.KICK_ALIASES_OUTPUT ?? "kick-aliases.json",
+    JSON.stringify({ version: 1, generatedAt: snapshot.generatedAt, source: "creator-directory", map: kick }));
   await writeFile(process.env.YOUTUBE_LIVE_OUTPUT ?? "youtube-live.json", JSON.stringify(snapshot));
   await writeFile(process.env.TWITCH_YOUTUBE_ALIASES_OUTPUT ?? "twitch-youtube-aliases.json", JSON.stringify(aliases));
   await writeFile(process.env.DISCOVERY_OUTPUT ?? "youtube-discovery.json", JSON.stringify(state));
-  console.log(`${Object.keys(aliases.map).length} links, ${Object.keys(snapshot.streams).length} live in snapshot, ${requests} API calls.`);
+  console.log(`${Object.keys(aliases.map).length} YouTube links, ${Object.keys(kick).length} Kick links, ${Object.keys(snapshot.streams).length} live in snapshot, ${requests} API calls.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

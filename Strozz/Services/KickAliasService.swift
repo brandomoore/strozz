@@ -5,7 +5,7 @@ import Observation
 /// A matching handle alone is not evidence; each entry is an explicit link.
 /// Examples include Twitch `zackrawrr` → Kick `asmongold` and `xqc` → `xqc`.
 ///
-/// A weekly GitHub Action checks directory candidates against creator-published
+/// A scheduled GitHub Action checks directory candidates against creator-published
 /// Kick links and publishes a static JSON to the `data` branch. The app only ever
 /// **downloads a public static file** — it never uploads what the viewer is
 /// watching — preserving the "Data Not Collected" privacy posture.

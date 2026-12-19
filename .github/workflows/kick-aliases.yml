@@ -1,11 +1,10 @@
-name: Refresh creator directory and Kick aliases
+name: Refresh creator directory
 
 on:
   push:
     branches: [main]
     paths:
       - tools/creator-directory/**
-      - Strozz/Resources/KickAliases.json
   schedule:
     - cron: "17 6 * * 0"
   workflow_dispatch:
@@ -31,9 +30,8 @@ jobs:
           node-version: "22"
 
       - run: node --test tools/creator-directory/*.test.mjs
-      - name: Generate candidate directory and confirmed Kick links
+      - name: Generate candidate directory
         env:
-          KICK_ALIASES_OUTPUT: ${{ runner.temp }}/kick-aliases.json
           CREATOR_DIRECTORY_OUTPUT: ${{ runner.temp }}/creator-directory.json
         run: node tools/creator-directory/generate.mjs
 
@@ -46,15 +44,14 @@ jobs:
         if: github.ref == 'refs/heads/main'
         working-directory: published
         env:
-          OUTPUT: ${{ runner.temp }}/kick-aliases.json
           DIRECTORY: ${{ runner.temp }}/creator-directory.json
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          cp "$OUTPUT" "$DIRECTORY" .
-          git add kick-aliases.json creator-directory.json
+          cp "$DIRECTORY" .
+          git add creator-directory.json
           git diff --cached --quiet && exit 0
-          git commit -m "chore: refresh creator directory and Kick links"
+          git commit -m "chore: refresh creator directory"
           git push origin HEAD:data

@@ -1,21 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { generate } from "./generate.mjs";
+import { generate, kickAliases } from "./generate.mjs";
 
 const now = Date.parse("2026-12-01T12:00:00Z");
 const date = ms => new Date(now - ms).toISOString();
 const channel = n => `UC${String(n).padStart(22, "0")}`;
 const curated = { channels: [{ twitchLogin: "manual", youtubeChannelId: channel(0) }] };
-const candidate = (login, n, links = []) => ({ login, ids: [channel(n)], links });
+const candidate = (login, n, kick = null) => ({ login, ids: [channel(n)], kick });
 
-function mockAPI(videos, handles = {}) {
+function mockAPI(videos, profiles = {}) {
   return async (path, params) => {
     if (path === "playlistItems") {
       const owner = `UC${params.playlistId.slice(2)}`;
       return videos.filter(v => v.playlist === owner).map(v => ({ contentDetails: { videoId: v.id } }));
     }
     const ids = params.id.split(",");
-    if (path === "channels") return ids.map(id => ({ id, snippet: { customUrl: handles[id] } }));
+    if (path === "channels") return ids.map(id => ({ id, snippet: { description: profiles[id] } }));
     assert.equal(path, "videos");
     return videos.filter(v => ids.includes(v.id));
   };
@@ -29,29 +29,33 @@ function live(n, description = "") {
 
 test("a directory row needs a creator cross-link and a broadcast owned by the channel", async () => {
   const youtube = [
-    candidate("creator", 1, ["@owner"]), candidate("other", 2), candidate("unlinked", 3),
-    candidate("wrong", 4, [channel(4)]), candidate("conflict", 5), candidate("manual", 6, [channel(6)]),
-    candidate("duplicate", 0, [channel(0)]),
+    candidate("creator", 1, "other-name"), candidate("other", 2, "other"), candidate("unlinked", 3),
+    candidate("wrong", 4), candidate("conflict", 5), candidate("manual", 6), candidate("duplicate", 0),
   ];
-  const wrong = live(4);
+  const wrong = live(4, "https://twitch.tv/wrong");
   wrong.snippet.channelId = channel(1);
-  const load = mockAPI([live(0), live(1), live(2, "Watch https://twitch.tv/Other/"), live(3), wrong,
-    live(5, "https://twitch.tv/conflict https://twitch.tv/other"), live(6)], { [channel(1)]: "@Owner" });
-  const { aliases, snapshot } = await generate(curated, { youtube }, {}, now, load);
+  const load = mockAPI([live(0), live(1), live(2, "Watch https://twitch.tv/Other/ https://kick.com.evil.test/other"),
+    live(3, "https://not-twitch.tv/unlinked"), wrong, live(5, "https://twitch.tv/conflict https://twitch.tv/other"),
+    live(6, "https://twitch.tv/manual")], { [channel(1)]: "www.twitch.tv/Creator\nhttps://kick.com/other-name" });
+  const previous = { confirmed: { conflict: { id: channel(5), at: now - 1000 } } };
+  const { aliases, snapshot, state } = await generate(curated, { youtube }, previous, now, load);
   assert.deepEqual(aliases.map, { manual: channel(0), creator: channel(1), other: channel(2) });
   assert.deepEqual(snapshot.streams, { [channel(0)]: { live: true, viewers: 123, videoId: "video0", title: null } });
+  assert.deepEqual(kickAliases({}, { youtube }, state), { creator: "other-name" });
+  assert.deepEqual(kickAliases({ seeded: "other-name" }, { youtube }, state), { seeded: "other-name" });
+  assert.deepEqual(kickAliases({ creator: "saved" }, { youtube }, state), { creator: "saved" });
 });
 
 test("recent ended streams establish identity, not live status; ambiguous or expired links disappear", async () => {
-  const youtube = [{ login: "dual", ids: [channel(1), channel(2)], links: [channel(1), channel(2)] },
-    candidate("expired", 3), candidate("recent", 4, [channel(4)]), candidate("future", 5, [channel(5)])];
+  const youtube = [{ login: "dual", ids: [channel(1), channel(2)] },
+    candidate("expired", 3), candidate("recent", 4), candidate("future", 5)];
   const previous = { confirmed: { dual: { id: channel(1), at: now }, expired: { id: channel(3), at: now - 31 * 86400_000 } } };
-  const ended = [live(0), live(4)];
+  const ended = [live(0), live(4, "https://twitch.tv/recent")];
   for (const item of ended) item.liveStreamingDetails.actualEndTime = date(1000);
-  const future = live(5);
+  const future = live(5, "https://twitch.tv/future");
   future.liveStreamingDetails.actualStartTime = date(-5000);
   const { aliases, snapshot, state } = await generate(curated, { youtube }, previous, now,
-    mockAPI([...ended, live(1), live(2), future]));
+    mockAPI([...ended, live(1, "https://twitch.tv/dual"), live(2, "https://twitch.tv/dual"), future]));
   assert.deepEqual(aliases.map, { manual: channel(0), recent: channel(4) });
   assert.deepEqual(snapshot.streams, {});
   assert.equal(state.confirmed.recent.at, now - 1000);
@@ -60,7 +64,7 @@ test("recent ended streams establish identity, not live status; ambiguous or exp
 test("rotation wraps, keeps whole creators together and budgets curated handle resolution", async () => {
   const catalog = { channels: Array.from({ length: 40 }, (_, i) => ({ twitchLogin: `seed${i}`, youtubeHandle: `@${i}` })) };
   const youtube = Array.from({ length: 160 }, (_, i) => ({
-    login: `user${1000 + i}`, ids: [channel(1000 + i), channel(2000 + i)], links: ["@creator"],
+    login: `user${1000 + i}`, ids: [channel(1000 + i), channel(2000 + i)],
   }));
   let state = {};
   const visited = new Set();

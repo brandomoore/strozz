@@ -24,17 +24,17 @@ precedence over automatic discovery.
 
 Weekly, `tools/creator-directory/generate.mjs` joins CC0 account identifiers from
 [Wikidata](https://www.wikidata.org/) by item, not by similar names.
-The job rejects conflicting owners and checks public Twitch profile links.
-Kick requires one matching Kick link; `Strozz/Resources/KickAliases.json` reserves
-manually verified pairs. `creator-directory.json` contains YouTube candidates,
+The job rejects conflicting owners. `creator-directory.json` contains candidates,
 not verified links. The apps never fetch it or the `youtube-discovery.json` cursor.
 
 Every 30 minutes, `generate.mjs` checks the curated catalog and rotates through
-whole creators, up to 120 channels total. It uses `channels.list` for handles,
+whole creators, up to 120 channels total. It uses `channels.list` for profiles,
 `playlistItems.list` for five recent uploads per channel, and `videos.list`
 in batches of 50. A candidate needs its own live or recently ended broadcast
-and either a matching Twitch profile link or a broadcast description linking
-back to the Twitch login. Multiple qualifying channels are left unresolved.
+and a link back to one matching Twitch account in the YouTube channel or
+broadcast description. A Kick match also requires a single matching Kick link;
+`Strozz/Resources/KickAliases.json` reserves manually verified pairs.
+Multiple qualifying channels are left unresolved.
 Learned links expire after 30 days without broadcast evidence. Only curated
 channels contribute to the live snapshot; a replay never counts as live.
 Missing directory entries, private broadcasts and infrequent streams can be missed.
