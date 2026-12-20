@@ -380,7 +380,10 @@ struct HomeView: View {
         await refreshHomeSections(force: false)
       }
     }
-    .modifier(HomeFocusActivity(focus: $focusedItemID, clock: interactionClock))
+    // Reading the shared focus ID here invalidates every rail on each remote press.
+    .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { _ in
+      interactionClock.lastInteractionAt = Date()
+    }
     .onChange(of: interactionSignature) { _, _ in
       interactionClock.lastInteractionAt = Date()
     }
@@ -509,7 +512,7 @@ struct HomeView: View {
   @ViewBuilder
   private func tabContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
     ZStack {
-      AppBackground(palette: resolvedPalette)
+      TabBackground(palette: resolvedPalette)
 
       content()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -956,22 +959,31 @@ struct HomeView: View {
 
 // MARK: - Home presentation helpers
 
+/// Cache only the smooth gradients, not the foreground. A full 4K texture costs
+/// 32 MB, and drawing the gradients on every scroll frame stalls older Apple TVs.
+private struct TabBackground: View {
+  let palette: ThemePalette
+
+  var body: some View {
+    GeometryReader { proxy in
+      let scale: CGFloat = 4
+      AppBackground(palette: palette)
+        .frame(width: proxy.size.width, height: proxy.size.height)
+        .scaleEffect(1 / scale)
+        .frame(width: proxy.size.width / scale, height: proxy.size.height / scale)
+        .drawingGroup(opaque: true)
+        .scaleEffect(scale, anchor: .topLeading)
+    }
+    .ignoresSafeArea()
+  }
+}
+
 /// Records when Home was last touched, for the idle auto-refresh. A reference
 /// type so `HomeView` can stamp it on every focus move without triggering a
 /// SwiftUI invalidation — nothing in `body` reads it.
 @MainActor
 final class InteractionClock {
   var lastInteractionAt = Date()
-}
-
-/// Observe focus outside HomeView.body so a remote press doesn't rebuild every rail.
-private struct HomeFocusActivity: ViewModifier {
-  @FocusState.Binding var focus: String?
-  let clock: InteractionClock
-
-  func body(content: Content) -> some View {
-    content.onChange(of: focus) { _, _ in clock.lastInteractionAt = Date() }
-  }
 }
 
 /// Serializes Home's rail refreshes. A reference type for the same reason as
