@@ -97,7 +97,7 @@ extension View {
     modifier(StrozzMediaEdgeModifier(cornerRadius: cornerRadius))
   }
 
-  /// Plozz's borderless "Posters" focus treatment: a glass band blooms around
+  /// Borderless "Posters" focus treatment: a band blooms around
   /// the artwork without changing its layout footprint.
   func strozzFocusHalo(
     cornerRadius: CGFloat,
@@ -149,28 +149,16 @@ private struct StrozzFocusHaloModifier: ViewModifier {
   let isFocused: Bool
 
   @Environment(\.themePalette) private var palette
+  @Environment(\.glassDisabled) private var glassDisabled
 
   func body(content: Content) -> some View {
     let inset = CardMetrics.focusHaloInset
     content
       .background {
-        Color.clear
-          .strozzLiquidGlassCard(
-            cornerRadius: cornerRadius + inset,
-            isFocused: true,
-            palette: palette,
-            glassWhenUnfocused: false
-          )
+        // Only the narrow rim is visible. Avoid refracting the entire poster on every focus move.
+        RoundedRectangle(cornerRadius: cornerRadius + inset, style: .continuous)
+          .fill(palette.chromeOnOpaque.opacity(glassDisabled ? 1 : 0.55))
           .padding(-inset)
-          .shadow(
-            color: .black.opacity(
-              palette.isLight
-                ? CardMetrics.focusShadowOpacityLight
-                : CardMetrics.focusShadowOpacity
-            ),
-            radius: CardMetrics.focusShadowRadius,
-            y: CardMetrics.focusShadowY
-          )
           .opacity(isFocused ? 1 : 0)
       }
       .scaleEffect(isFocused ? focusScale : 1)

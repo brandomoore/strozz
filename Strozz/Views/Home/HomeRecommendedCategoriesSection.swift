@@ -14,6 +14,7 @@ struct HomeRecommendedCategoriesSection: View {
 
   var body: some View {
     let isLoading = recommendations.isLoading || recommendations.lastUpdatedAt == nil
+    let categories = recommendations.categories
     let categoryWidth = max(180, min(240, rail.mediaWidth * 0.6))
 
     VStack(alignment: .leading, spacing: 2) {
@@ -22,40 +23,48 @@ struct HomeRecommendedCategoriesSection: View {
         .accessibilityAddTraits(.isHeader)
 
       HomeRailScrollView(rail: rail, style: style) {
-        if recommendations.categories.isEmpty {
+        if categories.isEmpty {
           ForEach(LoadingSkeleton.categories) { category in
             CategoryCardView(category: category, isFocused: false, width: categoryWidth)
               .modifier(LoadingSkeletonStyle())
               .opacity(isLoading ? 1 : 0)
           }
         }
-        ForEach(recommendations.categories) { category in
-          let itemID = "category-\(category.id)"
-          let isFocused = focusedItemID == itemID
-
-          CategoryCardView(
-            category: category,
-            isFocused: isFocused,
-            width: categoryWidth
-          )
-          .contentShape(RoundedRectangle(cornerRadius: CategoryCardView.contentShapeCornerRadius))
-          .focusable(true)
-          .focused($focusedItemID, equals: itemID)
-          .focusEffectDisabled()
-          .onTapGesture {
+        ForEach(categories) { category in
+          HomeRailCategoryCard(category: category, width: categoryWidth, focusedItemID: $focusedItemID) {
             homePath.append(category)
           }
-          .accessibilityAddTraits(.isButton)
-          .zIndex(isFocused ? 2 : 0)
         }
       }
       .overlay(alignment: .leading) {
-        if recommendations.categories.isEmpty, !isLoading {
+        if categories.isEmpty, !isLoading {
           Text("No categories are available right now.").foregroundStyle(.secondary)
         }
       }
       .accessibilityElement(children: .contain)
-      .accessibilityLabel(recommendations.categories.isEmpty && isLoading ? Text("Loading categories") : Text(""))
+      .accessibilityLabel(categories.isEmpty && isLoading ? Text("Loading categories") : Text(""))
     }
+  }
+}
+
+private struct HomeRailCategoryCard: View {
+  let category: TwitchCategory
+  let width: CGFloat
+  @FocusState.Binding var focusedItemID: String?
+  let onTap: () -> Void
+  @FocusState private var isFocused: Bool
+
+  var body: some View {
+    let itemID = "category-\(category.id)"
+    CategoryCardView(category: category, isFocused: isFocused, width: width)
+      .contentShape(RoundedRectangle(cornerRadius: CategoryCardView.contentShapeCornerRadius))
+      .focusable(true)
+      .focused($isFocused)
+      .focused($focusedItemID, equals: itemID)
+      .focusEffectDisabled()
+      .onTapGesture(perform: onTap)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityIdentifier(itemID)
+      .zIndex(isFocused ? 2 : 0)
   }
 }

@@ -120,6 +120,11 @@ final class PlayerModel {
     self.playbackTelemetry = playbackTelemetry
     self.loadStreamStatus = loadStreamStatus
     self.resolveLivePlayback = resolveLivePlayback
+    #if DEBUG
+    if ProcessInfo.processInfo.environment["STROZZ_MUTE_PLAYBACK"] == "1" {
+      player.isMuted = true
+    }
+    #endif
   }
   @ObservationIgnored var startupProgress = LivePlaybackStartup.Progress()
   @ObservationIgnored var chatSyncBaseline = LiveChatSyncBaseline()

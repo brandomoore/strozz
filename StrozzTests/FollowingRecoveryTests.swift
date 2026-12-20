@@ -14,8 +14,10 @@ final class FollowingRecoveryTests: XCTestCase {
       defaults.removePersistentDomain(forName: suite)
       try CredentialKeychain.remove(service: suite)
     }
+    // The test host can still be inactive on first launch. This fixture models
+    // foreground requests; TwitchRenewalExecutionTests covers denied admission.
     let auth = TwitchAuthSession(userDefaults: defaults, secureService: suite, saveTopShelf: { _ in },
-      loadAuthData: loadData)
+      loadAuthData: loadData, renewalExecution: .init(isActive: { true }, beginProtection: { _ in {} }))
     auth.isAuthenticated = true
     auth.userID = "viewer"
     auth.accessToken = "synthetic-access"

@@ -46,7 +46,7 @@ enum CardMetrics {
   /// ``cardInset`` so the artwork and outer card radii stay concentric.
   static var categoryInset: CGFloat { cardInset }
 
-  /// Width of the focus-only glass halo around a borderless "poster" card.
+  /// Width of the focus-only halo around a borderless "poster" card.
   static let focusHaloInset: CGFloat = 8
 
   /// Reserved caption movement below a borderless card's focused artwork.
@@ -130,7 +130,7 @@ enum CardMetrics {
 }
 
 /// Shared visual presentation for media cards. "Poster" matches Plozz's
-/// borderless Posters option: artwork and caption only, with glass appearing as
+/// borderless Posters option: artwork and caption only, with
 /// a concentric focus halo rather than an always-on frame.
 enum CardPresentation: String, CaseIterable, Identifiable {
   case framed

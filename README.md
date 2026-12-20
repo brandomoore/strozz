@@ -876,12 +876,14 @@ position instead of dropping focus into recommendations. Error details remain
 readable in the rail, Remote Up can return to its controls, and retrying preserves
 focus. Manual refresh reports **Refresh failed**, not **Refreshed**, when a
 Following or recommendation request fails.
-Apple TV startup restores the account before one coordinated Home load;
-restoration callbacks do not queue additional forced loads or replace the
-recommendation row repeatedly. Later account changes and manual refresh still
+On Apple TV, Strozz waits until the app is active to restore the account
+before one coordinated Home load. Restoration callbacks do not queue
+additional forced loads or repeatedly replace recommendations.
+Later account changes and manual refresh still
 reload Home. Following's loading indicator finishes when its live cards and
 avatars arrive, while category metadata continues for personalization without
-keeping the visible row in a loading state.
+keeping the visible row in a loading state. Moving quickly across cards skips
+preview requests. Pausing on a live card for two seconds starts a muted preview.
 
 On Apple TV, selecting a stream requests exclusive playback audio. If another
 app interrupts that initial handoff, Strozz makes one bounded reactivation

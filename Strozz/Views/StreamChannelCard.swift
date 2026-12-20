@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftUI
 import OSLog
 
@@ -116,15 +115,10 @@ struct StreamChannelCard: View {
   @Environment(\.multiviewLineup) private var multiviewLineup
   @Environment(\.streamPreviewsEnabled) private var streamPreviewsEnabled
   @AppStorage(CardPresentation.storageKey) private var presentationRaw = CardPresentation.fallback.rawValue
-  @State private var nativePreview = NativeLivePreview()
-  private var previewPlayer: AVPlayer { nativePreview.player }
-  @State private var previewTask: Task<Void, Never>?
-  @State private var previewGeneration = UUID()
+  @State private var nativePreview: NativeLivePreview?
   private static let previewLogger = Logger(subsystem: "com.thatcube.Strozz", category: "native-preview")
-  @State private var previewSourceURL: URL?
   @State private var cachedPreviewURL: URL?
-  @State private var isShowingLivePreviewSurface = false
-  @State private var livePreviewOpacity = 0.0
+  private var shouldPreview: Bool { isFocused && streamPreviewsEnabled && channel.isLive }
   private var presentation: CardPresentation { CardPresentation.resolve(presentationRaw) }
 
   var body: some View {
@@ -139,19 +133,16 @@ struct StreamChannelCard: View {
             .allowsHitTesting(false)
         }
       }
-      .onAppear {
-        handleFocusChange(isFocused)
-      }
-      .onChange(of: isFocused) { _, focused in
-        handleFocusChange(focused)
-      }
-      .onChange(of: streamPreviewsEnabled) { _, _ in handleFocusChange(isFocused) }
-      .onChange(of: nativePreview.isReady) { _, ready in
-        guard isFocused, isShowingLivePreviewSurface else { return }
-        withAnimation(.easeInOut(duration: 0.24)) { livePreviewOpacity = ready ? 1 : 0 }
+      .task(id: shouldPreview) {
+        if shouldPreview {
+          await preparePreview()
+        } else {
+          stopPreviewPlayback()
+        }
       }
       .onDisappear {
-        stopPreviewPlayback(clearCachedURL: true)
+        stopPreviewPlayback()
+        cachedPreviewURL = nil
       }
       .channelCardContextMenu(
         channel: channel,
@@ -293,9 +284,10 @@ struct StreamChannelCard: View {
         }
       }
       .overlay {
-        if isShowingLivePreviewSurface {
-          PreviewVideoSurface(player: previewPlayer, cornerRadius: activeMediaCornerRadius)
-            .opacity(livePreviewOpacity)
+        if let nativePreview {
+          PreviewVideoSurface(player: nativePreview.player, cornerRadius: activeMediaCornerRadius)
+            .opacity(nativePreview.isReady ? 1 : 0)
+            .animation(.easeInOut(duration: 0.24), value: nativePreview.isReady)
             .transition(.opacity)
         }
       }
@@ -325,7 +317,6 @@ struct StreamChannelCard: View {
         mediaOverlay(activeMediaCornerRadius)
       }
     }
-    .animation(.easeOut(duration: 0.22), value: livePreviewOpacity)
   }
 
   private var activeMediaCornerRadius: CGFloat {
@@ -371,44 +362,20 @@ struct StreamChannelCard: View {
   }
 
   @MainActor
-  private func handleFocusChange(_ focused: Bool) {
-    guard focused, streamPreviewsEnabled, channel.isLive else {
-      stopPreviewPlayback(clearCachedURL: false)
-      return
-    }
-
-    guard previewTask == nil else { return }
-    let generation = UUID()
-    previewGeneration = generation
-    let login = channel.login
-    let cachedURL = cachedPreviewURL
-
-    previewTask = Task { [cachedURL, login] in
-      do {
-        async let hoverDelay: Void = Task.sleep(for: .seconds(2))
-        async let sourceURLTask: URL = resolvePreviewURL(cachedURL: cachedURL, login: login)
-        try await hoverDelay
-        guard !Task.isCancelled else { return }
-        let sourceURL = try await sourceURLTask
-        guard !Task.isCancelled else { return }
-        await MainActor.run {
-          guard !Task.isCancelled, isFocused, streamPreviewsEnabled, previewGeneration == generation else { return }
-          startPreviewPlayback(from: sourceURL)
-          previewTask = nil
-        }
-      } catch is CancellationError {
-        await MainActor.run {
-          guard previewGeneration == generation else { return }
-          previewTask = nil
-        }
-      } catch {
-        await MainActor.run {
-          guard previewGeneration == generation else { return }
-          Self.previewLogger.warning("Preview source resolution failed: \((error as NSError).domain) \((error as NSError).code)")
-          previewTask = nil
-          stopPreviewPlayback(clearCachedURL: true)
-        }
-      }
+  private func preparePreview() async {
+    guard nativePreview == nil else { return }
+    do {
+      // Skip transient focus stops, but overlap resolution with the end of the hover.
+      try await Task.sleep(for: .seconds(1))
+      async let remainingDelay: Void = Task.sleep(for: .seconds(1))
+      let sourceURL = try await resolvePreviewURL(cachedURL: cachedPreviewURL, login: channel.login)
+      try await remainingDelay
+      try Task.checkCancellation()
+      startPreviewPlayback(from: sourceURL)
+    } catch {
+      guard !Task.isCancelled else { return }
+      Self.previewLogger.warning("Preview source resolution failed: \((error as NSError).domain) \((error as NSError).code)")
+      cachedPreviewURL = nil
     }
   }
 
@@ -423,34 +390,24 @@ struct StreamChannelCard: View {
   @MainActor
   private func startPreviewPlayback(from sourceURL: URL) {
     cachedPreviewURL = sourceURL
-    if previewSourceURL != sourceURL {
-      let login = channel.login
-      let platform = channel.platform
-      nativePreview.start(url: sourceURL) { original in
-        if platform == .kick {
-          return try await KickPlaybackService.previewHLSURL(for: login, original: original)
-        }
-        return try await PlaybackService.pinnedHLSURL(for: login,
-          targetBitrate: original ? 0 : 1_500_000, forceRefresh: true)
+    let login = channel.login
+    let platform = channel.platform
+    let preview = NativeLivePreview()
+    preview.start(url: sourceURL) { original in
+      if platform == .kick {
+        return try await KickPlaybackService.previewHLSURL(for: login, original: original)
       }
-      previewSourceURL = sourceURL
+      return try await PlaybackService.pinnedHLSURL(for: login,
+        targetBitrate: original ? 0 : 1_500_000, forceRefresh: true)
     }
-    livePreviewOpacity = 0
-    isShowingLivePreviewSurface = true
+    nativePreview = preview
   }
 
   @MainActor
-  private func stopPreviewPlayback(clearCachedURL: Bool) {
-    previewGeneration = UUID()
-    previewTask?.cancel()
-    previewTask = nil
-    livePreviewOpacity = 0
-    isShowingLivePreviewSurface = false
+  private func stopPreviewPlayback() {
+    guard let nativePreview else { return }
     nativePreview.stop()
-    previewSourceURL = nil
-    if clearCachedURL {
-      cachedPreviewURL = nil
-    }
+    self.nativePreview = nil
   }
 }
 

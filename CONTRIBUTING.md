@@ -47,6 +47,26 @@ Build for the tvOS simulator:
 For real Apple TV deployment, use a valid signing team and a device destination.
 Several features (live playback, Top Shelf) only work on real hardware.
 
+To compare Home performance on an idle Apple TV running tvOS 26 or later,
+use the same device, appearance and first rail (Following or Trending) with
+at least seven live cards:
+
+```bash
+TEST_RUNNER_STROZZ_HOME_PERF=1 ./tools/xcbuild.sh \
+  -project Strozz.xcodeproj -scheme StrozzUI -configuration Debug \
+  -destination "platform=tvOS,id=$DEVICE_ID" -parallel-testing-enabled NO \
+  -only-testing:StrozzUITests/HomeDevicePerformanceTests/testHomeScroll \
+  -test-iterations 3 test
+```
+
+Compare first focus, hitch time, CPU time and peak memory across launches.
+`testHomePosterFocus` uses the same opt-in and captures Light mode with
+opaque surfaces. For muted live playback, run `testHomeLivePlayback` once
+with `TEST_RUNNER_STROZZ_HOME_PLAYBACK_PERF=1` instead. It opens the first
+native stream, checks readiness again after 90 seconds and returns to Home.
+Use `tools/playback-diagnostics.py pull --device "$DEVICE_ID"` to check for
+stalls during that interval. UI timings include XCTest launch and polling.
+
 For the initial iPhone/iPad app, use scheme `StrozzMobile` and destination
 `generic/platform=iOS Simulator`. Its source selection shares services with the
 TV target but excludes the TV interface and Top Shelf extension. See the

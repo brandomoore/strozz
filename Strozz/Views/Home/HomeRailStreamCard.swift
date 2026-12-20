@@ -1,10 +1,7 @@
 import SwiftUI
 
-/// One focusable stream card on a Home rail. Extracted verbatim from the three
-/// near-identical card-render blocks (Following, Recommended for you, Top
-/// streams) so the focus / scale / z-index treatment lives in exactly one place.
-/// The focus binding is threaded down from `HomeView`'s `@FocusState`, so focus
-/// behavior is unchanged.
+/// Home owns focus restoration. Only the cards gaining or losing focus need
+/// to redraw their poster and start or stop the preview.
 struct HomeRailStreamCard: View {
   let channel: FollowedChannel
   let itemID: String
@@ -16,7 +13,7 @@ struct HomeRailStreamCard: View {
   let onTap: () -> Void
   @FocusState.Binding var focusedItemID: String?
 
-  private var isFocused: Bool { focusedItemID == itemID }
+  @FocusState private var isFocused: Bool
 
   var body: some View {
     StreamChannelCard(
@@ -30,6 +27,7 @@ struct HomeRailStreamCard: View {
     )
     .contentShape(RoundedRectangle(cornerRadius: layout.cardCornerRadius))
     .focusable(true)
+    .focused($isFocused)
     .focused($focusedItemID, equals: itemID)
     .focusEffectDisabled()
     .onTapGesture {

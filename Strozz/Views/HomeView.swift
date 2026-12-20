@@ -345,6 +345,14 @@ struct HomeView: View {
       await homeRefresh.start(
         account: { HomeAccountIdentity(auth) },
         restore: {
+          // tvOS can mount Home before activation, when account sync would
+          // skip restoration and leave the first Following roster empty.
+          if !auth.renewalExecution.canStart {
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+              if auth.renewalExecution.canStart { break }
+            }
+          }
+          guard !Task.isCancelled else { return }
           await environment.accountSync.start(auth: auth, rewards: environment.watchRewards)
           guard !Task.isCancelled else { return }
           goLive.start(using: auth)
@@ -352,7 +360,7 @@ struct HomeView: View {
         },
         load: { await refreshHomeSections(force: true) })
       guard !Task.isCancelled else { return }
-      requestFocusIfPossible(force: true)
+      if !firstFocusRequested { requestFocusIfPossible(force: true) }
       openDeepLinkedChannelIfNeeded(deepLinkRouter.pendingChannelLogin)
       promptGoLiveSetupIfNeeded()
     }
@@ -372,6 +380,7 @@ struct HomeView: View {
         await refreshHomeSections(force: false)
       }
     }
+    .modifier(HomeFocusActivity(focus: $focusedItemID, clock: interactionClock))
     .onChange(of: interactionSignature) { _, _ in
       interactionClock.lastInteractionAt = Date()
     }
@@ -533,7 +542,7 @@ struct HomeView: View {
       )
 
       ScrollView(.vertical, showsIndicators: false) {
-        VStack(alignment: .leading, spacing: 72) {
+        LazyVStack(alignment: .leading, spacing: 72) {
           HomeFollowingSection(
             channels: homeStreamsInitiallyLoading ? [] : followingRowChannels,
             rail: rail,
@@ -743,12 +752,10 @@ struct HomeView: View {
       || showGoLiveSetup || multiview.isOpeningPlayback
   }
 
-  /// Everything that means the viewer is actively using Home. Any change resets
-  /// the idle clock, so browsing — even slowly — always defers the auto-refresh.
+  /// Navigation outside the rails also resets the idle clock.
   /// A small `Equatable` value rather than a joined string: this is evaluated on
   /// every body pass, so it must not allocate.
   private struct InteractionSignature: Equatable {
-    let focus: String?
     let tab: SidebarTab
     let depth: Int
     let presentingCover: Bool
@@ -757,7 +764,6 @@ struct HomeView: View {
 
   private var interactionSignature: InteractionSignature {
     InteractionSignature(
-      focus: focusedItemID,
       tab: selectedSidebarTab,
       depth: homePath.count,
       presentingCover: isPresentingCover,
@@ -956,6 +962,16 @@ struct HomeView: View {
 @MainActor
 final class InteractionClock {
   var lastInteractionAt = Date()
+}
+
+/// Observe focus outside HomeView.body so a remote press doesn't rebuild every rail.
+private struct HomeFocusActivity: ViewModifier {
+  @FocusState.Binding var focus: String?
+  let clock: InteractionClock
+
+  func body(content: Content) -> some View {
+    content.onChange(of: focus) { _, _ in clock.lastInteractionAt = Date() }
+  }
 }
 
 /// Serializes Home's rail refreshes. A reference type for the same reason as
