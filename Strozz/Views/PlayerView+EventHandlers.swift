@@ -232,8 +232,11 @@ extension PlayerView {
       Task { await model.playbackTelemetry.flush() }
     }
     .onReceive(
+      // Don't overtake suspension interruptions queued on the same run loop.
       NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+        .receive(on: RunLoop.main)
     ) { _ in
+      guard UIApplication.shared.applicationState != .background else { return }
       recordPlaybackEvent(
         "app_foregrounded",
         metrics: [

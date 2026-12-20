@@ -302,6 +302,43 @@ final class PlaybackAudioSessionTests: XCTestCase {
     XCTAssertEqual(activations, 1, "An interruption must not undo a deliberate pause")
   }
 
+  func testBackgroundInterruptionEndingWithoutResumeDoesNotReplaceLiveIntent() throws {
+    for paused in [false, true] {
+      let model = PlayerModel()
+      model.player.isMuted = true
+      var activations = 0
+      model.activateAudioSession = { activations += 1 }
+      let view = PlayerView(channel: "fixture", auth: TwitchAuthSession(), model: model)
+      defer {
+        model.channelMetadataTask?.cancel()
+        view.stopLatencyMonitor()
+        view.stopPlaybackWatchdog()
+        model.player.pause()
+        model.player.replaceCurrentItem(with: nil)
+      }
+      let url = URL(fileURLWithPath: "/nonexistent-live-return.m3u8")
+      view.isUsingAltSource = true
+      let original = view.makeAltSourceItem(url: url)
+      view.replacePlaybackItem(with: original)
+      view.startPlayback()
+      if paused { view.toggleRewindPlayPause() }
+      let departure = Date().addingTimeInterval(-60)
+      model.beginPlaybackAbsence(.background, isVOD: false, now: departure)
+      model.backgroundedAt = departure
+      view.handleAudioInterruption(interruption(.began))
+      view.handleAudioInterruption(interruption(.ended))
+      XCTAssertEqual(activations, 1, "Never take audio in the background")
+      XCTAssertEqual(model.isUserPaused, paused)
+
+      view.handleReturnToForeground()
+      view.handleReturnToForeground()
+      XCTAssertEqual(activations, paused ? 1 : 2)
+      XCTAssertEqual(model.player.currentItem === original, paused)
+      XCTAssertEqual((try XCTUnwrap(model.player.currentItem).asset as? AVURLAsset)?.url, url)
+      XCTAssertEqual(model.isUserPaused, paused)
+    }
+  }
+
   func testForegroundRechecksUnendedInterruptionWithoutUndoingUserPause() {
     for paused in [false, true] {
       let model = PlayerModel()

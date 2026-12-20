@@ -13,6 +13,7 @@ struct LivePlaybackReturnState {
   private var wasFollowingLive = false
 
   var isAway: Bool { !absences.isEmpty }
+  var backgroundedWhileLive: Bool { wasFollowingLive && absences.contains(.background) }
 
   mutating func leave(_ absence: Absence, followingLive: Bool, now: Date = Date()) {
     if absences.isEmpty {

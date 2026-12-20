@@ -358,6 +358,10 @@ iOS SDK. Provider availability and stream formats can change.
   audible. See `PlayerView+AudioSession.swift` and `PlaybackAudioSessionTests`
   before changing interruption/reclaim behavior; do not repeatedly fight another
   app for audio. A video continuity pass does not establish audible playback.
+  On tvOS, Home preserves live intent even if an audio interruption ends without
+  a resume hint while backgrounded. Reclaim audio only on return, never over a
+  deliberate pause. The YouTube-only player snapshots AVKit playback before
+  suspension and resolves the same video again on return.
 - **Chat sync means extra delay.** `LiveChatSyncBaseline` learns the normal live
   cushion; synchronization adds only excess delay, not total encoder/live-edge
   latency. Rewind uses retained chat/replay behavior, not a second live delay.

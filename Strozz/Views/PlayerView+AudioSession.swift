@@ -107,7 +107,10 @@ extension PlayerView {
       errorMessage = nil
       let options = AVAudioSession.InterruptionOptions(
         rawValue: notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-      if !options.contains(.shouldResume), !reclaimingSelection {
+      // An interruption ending while away must not turn Home into a remote
+      // Pause. Only foreground recovery may reclaim the suspended live stream.
+      let returningLive = didRequestPlayback && model.livePlaybackReturn.backgroundedWhileLive
+      if !options.contains(.shouldResume), !reclaimingSelection, !returningLive {
         isUserPaused = true
         isLoading = false
       }

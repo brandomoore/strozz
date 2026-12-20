@@ -10,10 +10,15 @@ enum PlaybackPositionRestoration {
     var canSeek = false
     while ContinuousClock.now < deadline {
       guard !Task.isCancelled, isCurrent(), item.status != .failed else { return false }
-      // A fresh paused HLS owner can expose its timeline before readyToPlay.
-      if item.status == .readyToPlay || (!item.seekableTimeRanges.isEmpty && item.currentDate() != nil) {
-        canSeek = true
-        break
+      // A fresh HLS timeline can appear before AVPlayer has prepared the
+      // newest media. Seeking into that tail can strand the item in .unknown.
+      if let current = item.currentDate(), let range = item.seekableTimeRanges.last?.timeRangeValue {
+        let target = item.currentTime().seconds + date.timeIntervalSince(current)
+        let ahead = range.end.seconds - target
+        if ahead.isFinite, ahead > 0, item.status == .readyToPlay || ahead >= item.preferredForwardBufferDuration {
+          canSeek = true
+          break
+        }
       }
       do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
     }

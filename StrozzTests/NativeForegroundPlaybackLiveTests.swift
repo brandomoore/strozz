@@ -41,17 +41,26 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     XCTAssertEqual(AVAudioSession.sharedInstance().mode, .moviePlayback)
     let firstPlayer = model.player
     let firstSurface = try XCTUnwrap(videoController(in: host))
-    model.backgroundedAt = Date().addingTimeInterval(-600)
-    view.suspendNativePlayback(reason: "foreground_probe")
-    view.handleAudioInterruption(Notification(name: AVAudioSession.interruptionNotification, userInfo: [
+    let center = NotificationCenter.default
+    center.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)
+    XCTAssertNotNil(model.backgroundedAt)
+    XCTAssertEqual(firstPlayer.rate, 0)
+    center.post(name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), userInfo: [
       AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
-    ]))
-    XCTAssertTrue(model.audioInterrupted)
-    view.handleReturnToForeground()
+    ])
+    center.post(name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), userInfo: [
+      AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+    ])
+    center.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
+    for _ in 0..<50 where model.backgroundedAt != nil {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertNil(model.backgroundedAt)
+    XCTAssertFalse(model.isUserPaused)
     await model.nativeRefreshTask?.value
     try await waitForPlayback(model)
     XCTAssertFalse(model.player === firstPlayer)
-    XCTAssertFalse(model.audioInterrupted, "No interruption-ended notification arrives in this regression")
+    XCTAssertFalse(model.audioInterrupted)
     XCTAssertNil(firstPlayer.currentItem)
     XCTAssertEqual(firstPlayer.rate, 0)
     XCTAssertTrue(model.player.isMuted, "A player replacement must not unmute the simulator")
@@ -96,10 +105,16 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     view.toggleRewindPlayPause()
     let pausedDate = try XCTUnwrap(model.player.currentItem?.currentDate())
     let secondPlayer = model.player
+    model.beginPlaybackAbsence(.background, isVOD: false)
+    model.backgroundedAt = Date()
     view.suspendNativePlayback(reason: "paused_foreground_probe")
     XCTAssertEqual(try XCTUnwrap(model.nativeResumePosition).timeIntervalSince(pausedDate), 0, accuracy: 0.1)
-    view.refreshNativeAfterSuspension()
+    view.handleAudioInterruption(Notification(name: AVAudioSession.interruptionNotification, userInfo: [
+      AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+    ]))
+    view.handleReturnToForeground()
     await model.nativeRefreshTask?.value
+    XCTAssertFalse(model.audioInterrupted)
     XCTAssertNil(model.errorMessage)
     XCTAssertFalse(model.player === secondPlayer)
     XCTAssertNil(secondPlayer.currentItem)
