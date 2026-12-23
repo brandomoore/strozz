@@ -9,6 +9,7 @@ struct HomeFollowingErrorFixture: View {
   @State private var retries = 0
   @State private var toast: RefreshToastState?
   @State private var showingDirectory = false
+  @State private var showSignIn = false
   @State private var awaitingFailure = false
   @FocusState private var focus: String?
   @Environment(\.colorScheme) private var systemColorScheme
@@ -40,7 +41,9 @@ struct HomeFollowingErrorFixture: View {
           VStack(alignment: .leading, spacing: 72) {
             HomeFollowingSection(channels: channels, rail: rail, style: style,
               isLoading: isLoading, isRestoringAccount: false, isUsingDemoData: false,
-              errorMessage: errorMessage, showingFollowingDirectory: $showingDirectory,
+              errorMessage: errorMessage,
+              onSignIn: settings["STROZZ_HOME_RENEWAL_PENDING"] == "1" ? { showSignIn = true } : nil,
+              showingFollowingDirectory: $showingDirectory,
               onRefresh: retry, onWatch: { _ in }, onGoToChannel: { _ in }, focusedItemID: $focus)
             VStack(alignment: .leading, spacing: 2) {
               Text("Recommended for you").font(.system(size: 32, weight: .bold))
@@ -66,6 +69,7 @@ struct HomeFollowingErrorFixture: View {
     .environment(\.themePalette, palette)
     .environment(\.glassDisabled, settings["STROZZ_HOME_ERROR_OPAQUE"] == "1")
     .preferredColorScheme(theme.preferredColorScheme)
+    .fullScreenCover(isPresented: $showSignIn) { TwitchSignInFixture() }
     .onPlayPauseCommand { fail() }
     .task {
       await Task.yield()

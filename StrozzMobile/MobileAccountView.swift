@@ -27,7 +27,7 @@ struct MobileAccountView: View {
       Section {
         if sync.isRestoringAccount {
           TwitchAccountLoadingView()
-        } else if auth.isAuthenticated {
+        } else if auth.hasUsableSignIn {
           MobileTwitchIdentityRow(name: auth.userDisplayName ?? auth.userLogin ?? "Twitch",
                                  imageURL: auth.profileImageURL)
           Button("Sign out", role: .destructive) { showLocalSignOut = true }
@@ -204,9 +204,9 @@ private struct MobileTwitchSignInSheet: View {
           }
           if let status = auth.statusMessage { Text(status).foregroundStyle(.secondary) }
           if let error = auth.errorMessage { Text(error).foregroundStyle(.secondary) }
-          if !auth.isAuthenticating && !auth.isAuthenticated && !auth.isRestoringConnection {
-            Button("Try again") { Task { await auth.beginDeviceCodeSignIn() } }
-            if auth.errorMessage != nil {
+          if !auth.isAuthenticating && !auth.hasUsableSignIn && !auth.isRestoringConnection {
+            Button("Try again") { Task { await auth.startSignIn() } }
+            if auth.errorMessage != nil && auth.cloudSync?.needsRenewalSignIn != true {
               Button("Sign in with Twitch instead") {
                 Task { await auth.beginDeviceCodeSignIn(useSavedConnection: false) }
               }
@@ -220,9 +220,9 @@ private struct MobileTwitchSignInSheet: View {
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
     }
     .task {
-      await auth.beginDeviceCodeSignIn(useSavedConnection: auth.cloudSync?.needsRenewalSignIn != true)
+      await auth.startSignIn()
     }
-    .onChange(of: auth.isAuthenticated) { _, connected in if connected { dismiss() } }
+    .onChange(of: auth.hasUsableSignIn) { _, connected in if connected { dismiss() } }
     .onDisappear { auth.cancelSignIn() }
   }
 }

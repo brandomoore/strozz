@@ -21,6 +21,8 @@ struct HomeFollowingSection: View {
   @FocusState.Binding var focusedItemID: String?
 
   var body: some View {
+    // Kick can still supply live channels after a refresh clears the Twitch fetch error.
+    let notice = onSignIn == nil ? errorMessage : TwitchSyncError.refreshPending.localizedDescription
     VStack(alignment: .leading, spacing: 2) {
       HStack {
         Text(isUsingDemoData ? "Trending" : "Following")
@@ -64,7 +66,7 @@ struct HomeFollowingSection: View {
       }
 
       if channels.isEmpty {
-        if isLoading {
+        if isLoading && onSignIn == nil {
           HomeStreamRailPlaceholder(
             rail: rail, style: style, isLoading: true,
             emptyMessage: "Loading streams"
@@ -77,14 +79,14 @@ struct HomeFollowingSection: View {
         } else {
           HomeFollowingRecoveryRail(
             rail: rail, style: style,
-            isUsingDemoData: isUsingDemoData, errorMessage: errorMessage,
+            isUsingDemoData: isUsingDemoData, errorMessage: notice,
             onSignIn: onSignIn,
             onRefresh: retry, focusedItemID: $focusedItemID)
         }
       } else {
-        if let errorMessage {
+        if let notice {
           HomeFollowingErrorNotice(
-            isUsingDemoData: isUsingDemoData, errorMessage: errorMessage, onRefresh: retry,
+            isUsingDemoData: isUsingDemoData, errorMessage: notice, onRefresh: retry,
             onSignIn: onSignIn,
             focusedItemID: $focusedItemID)
         }
@@ -120,7 +122,7 @@ struct HomeFollowingSection: View {
           ?? HomeFollowingFocus.retry
       }
     }
-    .onChange(of: errorMessage) { _, error in
+    .onChange(of: notice) { _, error in
       if error == nil, focusedItemID == HomeFollowingFocus.cachedRetry {
         focusedItemID = HomeFollowingFocus.refresh
       }
@@ -153,7 +155,8 @@ private struct HomeFollowingRecoveryRail: View {
           if errorMessage != nil {
             HStack(spacing: 12) {
               Icon(glyph: .alertCircle, size: 32)
-              Text(isUsingDemoData ? "Couldn't refresh Trending" : "Couldn't refresh Following")
+              if onSignIn != nil { Text("Reconnect Twitch") }
+              else { Text(isUsingDemoData ? "Couldn't refresh Trending" : "Couldn't refresh Following") }
             }
             .font(.headline)
           } else if isUsingDemoData {
@@ -205,7 +208,9 @@ private struct HomeFollowingErrorNotice: View {
     HStack(alignment: .top, spacing: 16) {
       Icon(glyph: .alertCircle, size: 28)
       VStack(alignment: .leading, spacing: 4) {
-        if isUsingDemoData {
+        if onSignIn != nil {
+          Text("Reconnect Twitch").font(.headline)
+        } else if isUsingDemoData {
           Text("Couldn't refresh Trending").font(.headline)
         } else {
           Text("Couldn't refresh Following. Showing the last loaded channels.")

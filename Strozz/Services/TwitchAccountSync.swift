@@ -139,7 +139,7 @@ final class TwitchAccountSync {
   }
 
   var needsRenewalSignIn: Bool {
-    isRenewalPending && auth?.isAuthenticated == false && !isRestoringAccount
+    isRenewalPending && !isSignedOutLocally && !isRestoringAccount
   }
 
   func recordFreshSignInRequest() {
@@ -344,6 +344,7 @@ final class TwitchAccountSync {
   }
 
   func renew(rejectedAccessToken: String?) async throws -> String {
+    guard auth?.isAuthenticating != true else { throw TwitchSyncError.busy }
     guard auth?.renewalExecution.canStart == true else { throw CancellationError() }
     let expectedGeneration = auth?.sessionGeneration
     let expectedUserID = auth?.userID
@@ -450,6 +451,12 @@ final class TwitchAccountSync {
       return fresh
     } catch {
       renewalDiagnostics.record(.renewalFailed, attempt: id, failedStage: stage, error: error)
+      // The exchange may have consumed the grant. Offer approval immediately,
+      // but leave journaled pairs to the normal publication recovery path.
+      if (stage == .exchangeRequested || stage == .exchangeReceived),
+        auth.sessionGeneration == generation, !isSignedOutLocally {
+        isRenewalPending = true
+      }
       throw error
     }
   }
@@ -529,7 +536,13 @@ final class TwitchAccountSync {
     if error is CancellationError { return }
     status = isSignedOutLocally ? "Signed out on this device" : "Connection needs attention"
     hasAccountConflict = error as? TwitchSyncError == .accountConflict
-    isRenewalPending = error as? TwitchSyncError == .refreshPending
+    if let syncError = error as? TwitchSyncError {
+      switch syncError {
+      case .refreshPending: isRenewalPending = true
+      case .accountChanged, .accountConflict, .invalidAccount: isRenewalPending = false
+      default: break
+      }
+    }
     if let error = error as? TwitchSyncError { errorMessage = error.localizedDescription }
     else if error is CredentialKeychain.StorageError { errorMessage = error.localizedDescription }
     else { errorMessage = "iCloud account sync is unavailable right now. Retry when you are online." }

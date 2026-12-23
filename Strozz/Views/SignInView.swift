@@ -26,17 +26,17 @@ struct SignInView: View {
       )
       .ignoresSafeArea()
 
-      if auth.isAuthenticated {
+      if auth.hasUsableSignIn {
         signedInContent
       } else {
         signInContent
       }
     }
     .task {
-      await auth.beginDeviceCodeSignIn(useSavedConnection: auth.cloudSync?.needsRenewalSignIn != true)
+      await auth.startSignIn()
     }
     .onDisappear { auth.cancelSignIn() }
-    .onChange(of: auth.isAuthenticated) { _, signedIn in
+    .onChange(of: auth.hasUsableSignIn) { _, signedIn in
       if signedIn {
         onSignedIn()
         if !isEmbedded { dismiss() }
@@ -77,8 +77,10 @@ struct SignInView: View {
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("twitch-sign-in-fresh")
-            Button("Try again") { Task { await auth.beginDeviceCodeSignIn() } }
-              .buttonStyle(.bordered)
+            if auth.cloudSync?.needsRenewalSignIn != true {
+              Button("Try again") { Task { await auth.startSignIn() } }
+                .buttonStyle(.bordered)
+            }
           }
         }
 

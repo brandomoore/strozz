@@ -714,8 +714,9 @@ ambiguous reservation: neither background protection nor a timeout makes it safe
 to reuse the old token.
 
 An unfinished renewal is reported without guessing which device started it.
-Following offers **Sign in with Twitch** when an expired connection cannot be
-renewed; the sign-in screen keeps retry and fresh Twitch approval separate. QR
+On Apple TV, choose **Sign in with Twitch** above the Home streams or go to
+**Settings → Accounts → Sign In**. The prompt stays available after Refresh,
+even if Kick streams are still live or Twitch still looks signed in. QR
 codes and approval instructions appear only after Twitch issues a device code,
 not while saved-connection recovery is blocked. A fresh approval does not require
 signing out everywhere or reusing the uncertain refresh token.

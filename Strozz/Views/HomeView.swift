@@ -730,6 +730,7 @@ struct HomeView: View {
       await refreshHomeSections(force: true)
       guard !Task.isCancelled else { refreshToast = nil; return }
       let failed = follows.errorMessage != nil || recommendations.errorMessage != nil
+        || (StreamPlatformPreferences.shared.selection.includesTwitch && environment.accountSync.needsRenewalSignIn)
       if !failed, focusedItemID == nil { requestFocusIfPossible(force: true) }
       withAnimation(.easeOut(duration: 0.25)) { refreshToast = .finished(hadError: failed) }
       try? await Task.sleep(for: .seconds(1.6))

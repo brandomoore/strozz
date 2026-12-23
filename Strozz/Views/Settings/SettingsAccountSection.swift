@@ -18,7 +18,7 @@ struct SettingsAccountSection: View {
         TwitchAccountLoadingView()
           .padding(20)
           .settingsGlassPanel(disabled: glassDisabled)
-      } else if auth.isAuthenticated {
+      } else if auth.hasUsableSignIn {
         HStack(spacing: 20) {
           CachedAsyncImage(url: auth.profileImageURL) { image in
             image.resizable().scaledToFill()
@@ -71,7 +71,9 @@ struct SettingsAccountSection: View {
           VStack(alignment: .leading, spacing: 4) {
             Text("Sign in with Twitch")
               .font(.title3.weight(.bold))
-            Text("See the channels you follow and send messages in chat.")
+            Text(environment.accountSync.needsRenewalSignIn
+              ? "Your saved Twitch connection needs attention. Sign in with Twitch to reconnect."
+              : "See the channels you follow and send messages in chat.")
               .font(.callout)
               .foregroundStyle(.secondary)
           }

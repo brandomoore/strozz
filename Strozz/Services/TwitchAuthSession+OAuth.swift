@@ -234,8 +234,21 @@ extension TwitchAuthSession {
         }
     }
 
+    var hasUsableSignIn: Bool {
+        isAuthenticated && cloudSync?.needsRenewalSignIn != true
+    }
+
+    func startSignIn() async {
+        await beginDeviceCodeSignIn(useSavedConnection: cloudSync?.needsRenewalSignIn != true)
+    }
+
     func beginDeviceCodeSignIn(useSavedConnection: Bool = true) async {
-        guard !isAuthenticated, !isAuthenticating, !isRestoringConnection else { return }
+        guard !isAuthenticating, !isRestoringConnection,
+              !isAuthenticated || (!useSavedConnection && !hasUsableSignIn) else { return }
+        if refreshInFlight != nil {
+            errorMessage = TwitchSyncError.busy.localizedDescription
+            return
+        }
         errorMessage = nil
         activationCode = nil
         verificationURI = nil
@@ -365,6 +378,10 @@ extension TwitchAuthSession {
         self.errorMessage = nil
         lastValidatedAt = Date()
         await cloudSync?.signedIn(credential)
+        if let cloudSync, cloudSync.needsRenewalSignIn {
+            statusMessage = nil
+            errorMessage = cloudSync.errorMessage
+        }
         startValidationLoop()
     }
 

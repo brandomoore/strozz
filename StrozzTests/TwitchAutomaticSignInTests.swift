@@ -378,6 +378,41 @@ final class TwitchAutomaticSignInTests: XCTestCase {
     XCTAssertNil(fixture.sync.errorMessage)
   }
 
+  func testProactiveTimeoutOffersFreshApprovalWhileSignedInAndSurvivesRefresh() async throws {
+    let fixture = try Fixture()
+    defer { fixture.stop() }
+    try await fixture.saveCloudAccount()
+    await fixture.start()
+    fixture.auth.validationTask?.cancel()
+    await fixture.auth.validationTask?.value
+    await fixture.network.failRefresh(.timedOut)
+    do {
+      _ = try await fixture.auth.refreshAccessTokenIfNeeded(force: true)
+      XCTFail("Expected the exchange to time out")
+    } catch { XCTAssertEqual((error as? URLError)?.code, .timedOut) }
+    XCTAssertTrue(fixture.auth.isAuthenticated)
+    XCTAssertFalse(fixture.auth.hasUsableSignIn)
+    let reserved = try await fixture.requireCloudSnapshot()
+    XCTAssertNotNil(reserved.account.refreshID)
+    await fixture.sync.synchronize()
+    await fixture.auth.startSignIn()
+    XCTAssertEqual(fixture.auth.activationCode, "TEST-CODE")
+    fixture.auth.cancelSignIn()
+    XCTAssertTrue(fixture.sync.needsRenewalSignIn)
+    XCTAssertEqual(try fixture.auth.readSecureCredential(), reserved.account.credential)
+    let unchanged = try await fixture.requireCloudSnapshot()
+    XCTAssertEqual(unchanged.account.refreshID, reserved.account.refreshID)
+    await fixture.network.enableRefresh()
+    await fixture.auth.startSignIn()
+    await fixture.auth.pollTask?.value
+    XCTAssertTrue(fixture.auth.hasUsableSignIn)
+    let published = try await fixture.requireCloudSnapshot()
+    XCTAssertNil(published.account.refreshID)
+    XCTAssertEqual(published.account.credential?.accessToken, "rotated-access")
+    let exchanges = await fixture.network.refreshExchanges
+    XCTAssertEqual(exchanges, 1)
+  }
+
   func testFailedExchangeRetainsReservationAndRecordsItsExactStageWithoutCredentials() async throws {
     let fixture = try Fixture()
     defer { fixture.stop() }
