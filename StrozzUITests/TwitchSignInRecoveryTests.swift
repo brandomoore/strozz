@@ -39,7 +39,10 @@ final class TwitchSignInRecoveryTests: XCTestCase {
         let qr = app.images["twitch-sign-in-qr"]
         let url = app.staticTexts["twitch.tv/activate"]
         let waiting = app.descendants(matching: .any)["twitch-sign-in-waiting"]
-        XCTAssertLessThan(qr.frame.maxX, code.frame.minX)
+        let divider = app.staticTexts["OR"]
+        XCTAssertLessThan(qr.frame.maxX, divider.frame.minX)
+        XCTAssertLessThan(divider.frame.maxX, code.frame.minX)
+        XCTAssertEqual(qr.frame.midY, divider.frame.midY, accuracy: 2)
         XCTAssertLessThan(url.frame.maxY, code.frame.minY)
         XCTAssertEqual(url.frame.midX, code.frame.midX, accuracy: 2)
         XCTAssertEqual((qr.frame.minY + waiting.frame.maxY) / 2, app.frame.midY, accuracy: 12)

@@ -2,12 +2,13 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
-/// A theme-aware sign-in QR code with an optional inset logo.
+/// A theme-aware sign-in QR code with an inset logo.
 struct BrandQRCodeView: View {
   /// The URL the QR encodes (the activation link to open on a phone).
   let payload: String
   /// Asset catalog name of the brand logo to inset (e.g. `"twitch-logo"`).
-  var logoName: String? = nil
+  let logoName: String
+  var logoRenderingMode: Image.TemplateRenderingMode? = nil
   /// Color applied to the dark QR modules, matching the inset logo's brand
   /// color (e.g. Twitch purple, YouTube red). Defaults to black.
   var moduleColor: Color = .black
@@ -41,14 +42,14 @@ struct BrandQRCodeView: View {
         .resizable()
         .scaledToFit()
         .overlay {
-          if let logoName {
-            Image(logoName)
-              .resizable()
-              .aspectRatio(contentMode: .fit)
-              .frame(width: size * 0.2, height: size * 0.2)
-              .padding(size * 0.03)
-              .background(surface)
-          }
+          Image(logoName)
+            .renderingMode(logoRenderingMode)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .foregroundStyle(moduleColor)
+            .frame(width: size * 0.2, height: size * 0.2)
+            .padding(size * 0.03)
+            .background(surface)
         }
     } else {
       RoundedRectangle(cornerRadius: 16)

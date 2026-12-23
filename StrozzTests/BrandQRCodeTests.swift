@@ -19,7 +19,8 @@ final class BrandQRCodeTests: XCTestCase {
         if !palette.isLight { XCTAssertEqual(ink.rgb[0], 1, accuracy: 0.001) }
         for opaque in [false, true] {
           let renderer = ImageRenderer(content: BrandQRCodeView(
-            payload: payload, moduleColor: palette.chromeOnOpaque, size: 380)
+            payload: payload, logoName: "twitch-logo", logoRenderingMode: .template,
+            moduleColor: palette.chromeOnOpaque, size: 380)
             .environment(\.themePalette, palette)
             .environment(\.glassDisabled, opaque)
             .environment(\.colorScheme, theme.preferredColorScheme ?? scheme))

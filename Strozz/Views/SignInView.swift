@@ -92,13 +92,23 @@ struct SignInView: View {
   }
 
   private func activationRow(code: String) -> some View {
-    HStack(spacing: 80) {
+    HStack(spacing: 64) {
       if let payload = auth.verificationURIComplete ?? auth.verificationURI {
-        BrandQRCodeView(payload: payload, moduleColor: palette.chromeOnOpaque, size: 380)
+        BrandQRCodeView(payload: payload, logoName: "twitch-logo", logoRenderingMode: .template,
+          moduleColor: palette.chromeOnOpaque, size: 380)
           .accessibilityElement(children: .ignore)
           .accessibilityAddTraits(.isImage)
           .accessibilityLabel("Scan with your phone")
           .accessibilityIdentifier("twitch-sign-in-qr")
+
+        VStack(spacing: 20) {
+          Rectangle().fill(palette.cardOpaqueBorder).frame(width: 2)
+          Text("OR")
+            .font(.system(size: 32, weight: .bold))
+            .foregroundStyle(.secondary)
+          Rectangle().fill(palette.cardOpaqueBorder).frame(width: 2)
+        }
+        .frame(height: 380)
       }
       VStack(spacing: 32) {
         Text(displayURL)
