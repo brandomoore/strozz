@@ -33,9 +33,17 @@ final class TwitchSignInRecoveryTests: XCTestCase {
         expectation(for: NSPredicate(format: "hasFocus == true"), evaluatedWith: fresh)
         waitForExpectations(timeout: 5)
         XCUIRemote.shared.press(.select)
-        XCTAssertTrue(app.staticTexts["TEST-CODE"].waitForExistence(timeout: 5))
+        let code = app.staticTexts["TEST-CODE"]
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertFalse(error.exists)
-        capture(app, name: "Issued white QR \(theme) opaque=\(opaque)")
+        let qr = app.images["twitch-sign-in-qr"]
+        let url = app.staticTexts["twitch.tv/activate"]
+        let waiting = app.descendants(matching: .any)["twitch-sign-in-waiting"]
+        XCTAssertLessThan(qr.frame.maxX, code.frame.minX)
+        XCTAssertLessThan(url.frame.maxY, code.frame.minY)
+        XCTAssertEqual(url.frame.midX, code.frame.midX, accuracy: 2)
+        XCTAssertEqual((qr.frame.minY + waiting.frame.maxY) / 2, app.frame.midY, accuracy: 12)
+        capture(app, name: "Centered activation \(theme) opaque=\(opaque)")
       }
     }
   }

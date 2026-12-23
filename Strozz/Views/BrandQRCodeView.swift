@@ -2,20 +2,12 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
-/// A scan-to-sign-in QR code inset with the service's brand logo, framed by a
-/// theme-aware card. Shared by the Twitch and YouTube sign-in screens so both
-/// pages render an identical, on-brand code.
-///
-/// By default, both the card and the QR's own background follow the active `ThemePalette`
-/// (white in Light, dark in Dark/OLED), so the code blends into the page
-/// instead of sitting on a hardcoded white tile. The brand-color modules stay
-/// fully saturated against that background, and the code keeps "H" error
-/// correction so it remains scannable.
+/// A theme-aware sign-in QR code with an optional inset logo.
 struct BrandQRCodeView: View {
   /// The URL the QR encodes (the activation link to open on a phone).
   let payload: String
   /// Asset catalog name of the brand logo to inset (e.g. `"twitch-logo"`).
-  let logoName: String
+  var logoName: String? = nil
   /// Color applied to the dark QR modules, matching the inset logo's brand
   /// color (e.g. Twitch purple, YouTube red). Defaults to black.
   var moduleColor: Color = .black
@@ -48,21 +40,21 @@ struct BrandQRCodeView: View {
         .interpolation(.none)
         .resizable()
         .scaledToFit()
-        .overlay { logoBadge }
+        .overlay {
+          if let logoName {
+            Image(logoName)
+              .resizable()
+              .aspectRatio(contentMode: .fit)
+              .frame(width: size * 0.2, height: size * 0.2)
+              .padding(size * 0.03)
+              .background(surface)
+          }
+        }
     } else {
       RoundedRectangle(cornerRadius: 16)
         .fill(Color.primary.opacity(0.05))
         .overlay(ProgressView())
     }
-  }
-
-  private var logoBadge: some View {
-    Image(logoName)
-      .resizable()
-      .aspectRatio(contentMode: .fit)
-      .frame(width: size * 0.2, height: size * 0.2)
-      .padding(size * 0.03)
-      .background(surface)
   }
 
   // MARK: - QR generation

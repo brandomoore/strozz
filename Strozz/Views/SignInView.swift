@@ -3,9 +3,7 @@ import SDWebImageSwiftUI
 import SwiftUI
 
 /// Full-screen account / sign-in page presented from the top-right profile button.
-/// When signed out it offers two side-by-side options separated by an "OR" divider:
-/// scan a QR code with a phone, or visit the activation URL and type the device code.
-/// Everything is in oversized type so it can be read and scanned from across the room.
+/// The QR code and manual activation details share a centered row.
 struct SignInView: View {
   let auth: TwitchAuthSession
   var isEmbedded: Bool = false
@@ -51,15 +49,8 @@ struct SignInView: View {
       VStack(spacing: 32) {
         if auth.isRestoringConnection {
           ProgressView("Checking your saved connection...")
-        } else if auth.isAuthenticating, auth.activationCode != nil {
-          HStack(alignment: .center, spacing: 64) {
-            qrOption
-
-            orDivider
-
-            codeOption
-          }
-          .frame(maxWidth: .infinity)
+        } else if auth.isAuthenticating, let code = auth.activationCode {
+          activationRow(code: code)
         } else if auth.isAuthenticating {
           ProgressView("Requesting a sign-in code...")
         } else if auth.errorMessage != nil {
@@ -96,94 +87,36 @@ struct SignInView: View {
       .padding(.vertical, 64)
       .frame(maxWidth: .infinity)
     }
+    .defaultScrollAnchor(.center, for: .alignment)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
-  // MARK: - Option: scan QR
-
-  private var qrOption: some View {
-    VStack(spacing: 24) {
-      Text("Scan with your phone")
-        .font(.system(size: 48, weight: .bold))
-
-      qrCodeView
-    }
-    .frame(maxWidth: .infinity)
-  }
-
-  // MARK: - Option: enter a code
-
-  private var codeOption: some View {
-    VStack(spacing: 24) {
-      Text("Or enter a code")
-        .font(.system(size: 48, weight: .bold))
-
-      VStack(spacing: 28) {
-        VStack(spacing: 6) {
-          Text("Go to")
-            .font(.title2)
-            .foregroundStyle(.secondary)
-          Text(displayURL)
-            .font(.system(size: 84, weight: .heavy, design: .rounded))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-        }
-
-        VStack(spacing: 6) {
-          Text("and enter")
-            .font(.title2)
-            .foregroundStyle(.secondary)
-          codeView
-        }
+  private func activationRow(code: String) -> some View {
+    HStack(spacing: 80) {
+      if let payload = auth.verificationURIComplete ?? auth.verificationURI {
+        BrandQRCodeView(payload: payload, moduleColor: palette.chromeOnOpaque, size: 380)
+          .accessibilityElement(children: .ignore)
+          .accessibilityAddTraits(.isImage)
+          .accessibilityLabel("Scan with your phone")
+          .accessibilityIdentifier("twitch-sign-in-qr")
       }
-    }
-    .frame(maxWidth: .infinity)
-  }
-
-  private var orDivider: some View {
-    VStack(spacing: 20) {
-      Rectangle()
-        .fill(palette.cardOpaqueBorder)
-        .frame(width: 2)
-        .frame(maxHeight: .infinity)
-
-      Text("OR")
-        .font(.system(size: 32, weight: .bold))
-        .foregroundStyle(.secondary)
-
-      Rectangle()
-        .fill(palette.cardOpaqueBorder)
-        .frame(width: 2)
-        .frame(maxHeight: .infinity)
-    }
-    .frame(height: 480)
-  }
-
-  @ViewBuilder
-  private var qrCodeView: some View {
-    if let payload = auth.verificationURIComplete ?? auth.verificationURI {
-      BrandQRCodeView(payload: payload, logoName: "twitch-logo",
-        moduleColor: palette.chromeOnOpaque, backgroundColor: palette.cardOpaqueSurface, size: 380)
-        .accessibilityIdentifier("twitch-sign-in-qr")
-    }
-  }
-
-  @ViewBuilder
-  private var codeView: some View {
-    if let code = auth.activationCode {
-      Text(code)
-        .font(.system(size: 132, weight: .black, design: .monospaced))
-        .tracking(10)
-        .lineLimit(1)
-        .minimumScaleFactor(0.5)
-    } else {
-      HStack(spacing: 16) {
-        ProgressView()
-        Text("Getting your code…")
-          .font(.title)
-          .foregroundStyle(.secondary)
+      VStack(spacing: 32) {
+        Text(displayURL)
+          .font(.system(size: 64, weight: .semibold, design: .rounded))
+        Text(code)
+          .font(.system(size: 120, weight: .bold, design: .monospaced))
+          .tracking(8)
+          .foregroundStyle(palette.chromeOnOpaque)
+          .padding(.horizontal, 44)
+          .padding(.vertical, 28)
+          .background(palette.cardOpaqueSurface, in: RoundedRectangle(cornerRadius: 36))
+          .overlay {
+            RoundedRectangle(cornerRadius: 36).strokeBorder(palette.cardOpaqueBorder, lineWidth: 1)
+          }
       }
+      .lineLimit(1)
+      .minimumScaleFactor(0.5)
+      .frame(maxWidth: 840)
     }
   }
 
@@ -200,6 +133,8 @@ struct SignInView: View {
         .accessibilityIdentifier("twitch-sign-in-error")
     } else if auth.isAuthenticating, auth.activationCode != nil {
       SignInWaitingView()
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("twitch-sign-in-waiting")
     } else if let status = auth.statusMessage {
       Text(status)
         .font(.title3)
