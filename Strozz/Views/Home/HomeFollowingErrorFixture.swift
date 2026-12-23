@@ -16,11 +16,12 @@ struct HomeFollowingErrorFixture: View {
   private let settings = ProcessInfo.processInfo.environment
   private let detail = "Secure credential storage is unavailable (-25308)."
 
-  private static let following = makeChannels("Following")
+  private static let following = makeChannels("Following",
+    count: ProcessInfo.processInfo.environment["STROZZ_HOME_SINGLE_CHANNEL"] == "1" ? 1 : 3)
   private static let recommended = makeChannels("Recommended")
 
-  private static func makeChannels(_ name: String) -> [FollowedChannel] {
-    (1...3).map { index in
+  private static func makeChannels(_ name: String, count: Int = 3) -> [FollowedChannel] {
+    (1...count).map { index in
       FollowedChannel(id: "\(name)-\(index)", login: "\(name.lowercased())\(index)",
         displayName: "\(name) \(index)", title: "Fixture stream", gameName: "Fixture",
         viewerCount: 100, thumbnailURL: nil, profileImageURL: nil, isLive: true)

@@ -90,6 +90,7 @@ struct HomeFollowingSection: View {
             errorMessage: notice, onRefresh: retry,
             onSignIn: onSignIn,
             focusedItemID: $focusedItemID)
+            .focusSection()
         }
         HomeRailScrollView(rail: rail, style: style) {
           ForEach(channels, id: \.channelKey) { channel in
@@ -104,6 +105,7 @@ struct HomeFollowingSection: View {
             )
           }
         }
+        .focusSection()
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

@@ -4,7 +4,7 @@ import XCTest
 final class HomeFollowingErrorTests: XCTestCase {
   private func launch(theme: String = "dark", opaque: Bool = true,
                       keepChannels: Bool = false, gated: Bool = false,
-                      renewalPending: Bool = false) throws -> XCUIApplication {
+                      renewalPending: Bool = false, singleChannel: Bool = false) throws -> XCUIApplication {
     guard ProcessInfo.processInfo.environment["STROZZ_HOME_ERROR_TESTS"] == "1" else {
       throw XCTSkip("Enable the deterministic Home error fixture on an owned simulator.")
     }
@@ -16,6 +16,7 @@ final class HomeFollowingErrorTests: XCTestCase {
     app.launchEnvironment["STROZZ_HOME_ERROR_KEEP_CHANNELS"] = keepChannels ? "1" : "0"
     app.launchEnvironment["STROZZ_HOME_ERROR_GATE"] = gated ? "1" : "0"
     app.launchEnvironment["STROZZ_HOME_RENEWAL_PENDING"] = renewalPending ? "1" : "0"
+    app.launchEnvironment["STROZZ_HOME_SINGLE_CHANNEL"] = singleChannel ? "1" : "0"
     app.launch()
     let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Following 1")).firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -72,6 +73,20 @@ final class HomeFollowingErrorTests: XCTestCase {
         XCTAssertTrue(refresh.hasFocus, "Recovery must not reset the viewer's focus")
       }
     }
+  }
+
+  func testUpFromOnlyChannelFocusesTwitchSignIn() throws {
+    let app = try launch(renewalPending: true, singleChannel: true)
+    defer { app.terminate() }
+    let approval = app.buttons["following-retry-cached"]
+    XCUIRemote.shared.press(.up)
+    waitForFocus(approval)
+    XCUIRemote.shared.press(.down)
+    waitForFocus(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Following 1")).firstMatch)
+    XCUIRemote.shared.press(.up)
+    waitForFocus(approval)
+    XCUIRemote.shared.press(.select)
+    XCTAssertTrue(app.staticTexts["TEST-CODE"].waitForExistence(timeout: 5))
   }
 
   func testTwitchApprovalRemainsReachableWithLiveCardsAndNoFetchError() throws {
