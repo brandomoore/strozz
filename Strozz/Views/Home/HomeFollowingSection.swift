@@ -22,7 +22,7 @@ struct HomeFollowingSection: View {
 
   var body: some View {
     // Kick can still supply live channels after a refresh clears the Twitch fetch error.
-    let notice = onSignIn == nil ? errorMessage : TwitchSyncError.refreshPending.localizedDescription
+    let notice = onSignIn == nil ? errorMessage : String(localized: "Reconnect Twitch to see the channels you follow.")
     VStack(alignment: .leading, spacing: 2) {
       HStack {
         Text(isUsingDemoData ? "Trending" : "Following")
@@ -86,7 +86,8 @@ struct HomeFollowingSection: View {
       } else {
         if let notice {
           HomeFollowingErrorNotice(
-            isUsingDemoData: isUsingDemoData, errorMessage: notice, onRefresh: retry,
+            cornerRadius: style.cardCornerRadius, isUsingDemoData: isUsingDemoData,
+            errorMessage: notice, onRefresh: retry,
             onSignIn: onSignIn,
             focusedItemID: $focusedItemID)
         }
@@ -198,37 +199,57 @@ private struct HomeFollowingRecoveryRail: View {
 }
 
 private struct HomeFollowingErrorNotice: View {
+  let cornerRadius: CGFloat
   let isUsingDemoData: Bool
   let errorMessage: String
   let onRefresh: () -> Void
   let onSignIn: (() -> Void)?
   @FocusState.Binding var focusedItemID: String?
+  @Environment(\.themePalette) private var palette
+  @Environment(\.glassDisabled) private var glassDisabled
 
   var body: some View {
-    HStack(alignment: .top, spacing: 16) {
-      Icon(glyph: .alertCircle, size: 28)
-      VStack(alignment: .leading, spacing: 4) {
-        if onSignIn != nil {
-          Text("Reconnect Twitch").font(.headline)
-        } else if isUsingDemoData {
-          Text("Couldn't refresh Trending").font(.headline)
-        } else {
-          Text("Couldn't refresh Following. Showing the last loaded channels.")
-            .font(.headline)
-        }
-        Text(errorMessage).font(.footnote)
+    let panel = RoundedRectangle(cornerRadius: cornerRadius)
+    HStack(spacing: 20) {
+      Icon(glyph: onSignIn == nil ? .alertCircle : .brandTwitch, size: 36)
+        .accessibilityHidden(true)
+      if onSignIn != nil {
+        Text(errorMessage)
+          .font(.callout.weight(.medium))
           .accessibilityIdentifier("following-error")
+      } else {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(isUsingDemoData ? "Couldn't refresh Trending" : "Couldn't refresh Following. Showing the last loaded channels.")
+            .font(.callout.weight(.semibold))
+          Text(errorMessage).font(.footnote)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("following-error")
+        }
       }
-      Spacer()
+      Spacer(minLength: 12)
       Button(action: onSignIn ?? onRefresh) {
         if onSignIn != nil { Text("Sign in with Twitch") }
         else { Text("Try Again") }
       }
+        .font(.footnote.weight(.semibold))
         .buttonStyle(.bordered)
+        .fixedSize()
         .focused($focusedItemID, equals: HomeFollowingFocus.cachedRetry)
         .accessibilityIdentifier(HomeFollowingFocus.cachedRetry)
     }
     .foregroundStyle(.primary)
+    .padding(.horizontal, 28)
+    .padding(.vertical, 18)
+    .background {
+      if glassDisabled {
+        panel.fill(palette.cardOpaqueSurface)
+      } else {
+        panel.fill(.ultraThinMaterial)
+      }
+    }
+    .overlay(panel.strokeBorder(palette.cardOpaqueBorder, lineWidth: 1))
+    .padding(.top, 16)
+    .padding(.bottom, 12)
   }
 }
 
