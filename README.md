@@ -227,6 +227,8 @@ TestFlight build.
 Use **Linked creator channels** in TV chat settings or mobile playback/chat
 settings to add or correct this creator's Twitch, Kick, and YouTube accounts.
 Links are saved on this device and restored when opening a linked account.
+Home checks visible live cards without waiting for you to open a stream.
+A YouTube badge can appear even when YouTube doesn't report a viewer count.
 Automatic discovery checks a shared catalog that prioritizes popular streams
 and falls back to public profile links and verified live YouTube broadcasts,
 not an assumption that matching handles identify the same person. Keep the

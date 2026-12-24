@@ -94,7 +94,15 @@ final class KickAliasService {
     guard let url = Bundle.main.url(forResource: bundledResource, withExtension: "json"),
       let data = try? Data(contentsOf: url)
     else { return nil }
-    return decode(data)
+    guard var links = decode(data) else { return nil }
+    let profiles = CreatorProfileSeed.bundled.filter { $0.kick != nil }
+    let owners = Dictionary(grouping: profiles, by: \.kick)
+    for row in profiles {
+      guard let slug = row.kick, owners[slug]?.count == 1, links[row.login] == nil,
+        !links.values.contains(slug), (try? KickPlaybackService.slug(from: slug)) == slug else { continue }
+      links[row.login] = slug
+    }
+    return links
   }
 
   private static func loadCached() -> [String: String]? {

@@ -311,12 +311,27 @@ final class KickFollowingTests: XCTestCase {
         return CreatorLiveSources(root: root)
       })
     await suggested.refresh(twitch: [twitch("xqc")])
+    XCTAssertEqual(suggested.mergedFollowing([twitch("xqc")]).map(\.combinedViewerCount), [30])
+    XCTAssertEqual(suggested.mergedFollowing([twitch("other")]).map(\.channelKey), ["other"])
+    XCTAssertTrue(suggested.mergedFollowing([twitch("xqc", live: false)], liveOnly: true).isEmpty)
     XCTAssertEqual(suggested.mergedRecommendations([twitch("xqc")]).count, 1)
     XCTAssertEqual(suggested.mergedRecommendations([twitch("xqc")]).first?.combinedViewerCount, 30)
     let directory = [kick("standalone").followedChannel, twitch("xqc")]
     let ranked = suggested.mergedRecommendations(directory, includeNew: false)
     XCTAssertEqual(ranked.map(\.channelKey), ["kick:standalone", "xqc"])
     XCTAssertEqual(ranked.last?.combinedViewerCount, 30)
+  }
+
+  func testHomeUsesPublishedKickLinksBeyondProfileLookupLimit() async {
+    let discovery = KickDiscoveryService(follows: KickFollowingStore(), load: { slug in
+      KickChannel(slug: slug, displayName: slug, title: "", category: "", viewerCount: 20,
+        isLive: true, chatroomID: nil, imageURL: nil)
+    }, resolve: { CreatorLiveSources(root: $0) }, knownLinks: [:])
+    var creator = twitch("creator")
+    creator.kickTarget = "different"
+    await discovery.refresh(twitch: (0..<30).map { twitch("another\($0)") } + [creator])
+    XCTAssertEqual(discovery.mergedRecommendations([creator]).map(\.combinedViewerCount), [30])
+    XCTAssertEqual(discovery.mergedFollowing([creator]).map(\.kick?.slug), ["different"])
   }
 
   func testIdentityDiscoveryPrioritizesFollowCandidatesWithoutAssumingIdentity() async throws {

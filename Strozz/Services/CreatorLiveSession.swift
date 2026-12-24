@@ -608,6 +608,7 @@ final class CreatorLiveSession {
   /// reading and decoding the entire link history for each card.
   @MainActor
   struct SavedLinks {
+    fileprivate(set) static var current = SavedLinks()
     private var byTarget: [String: [CreatorLiveSources]] = [:]
 
     init(defaults: UserDefaults? = .standard) {
@@ -655,6 +656,7 @@ final class CreatorLiveSession {
       saved.removeAll { saved in sources.targets.contains(where: saved.contains) }
       saved.append(sources)
       defaults.set(try JSONEncoder().encode(Array(saved.suffix(120))), forKey: Self.savedLinksKey)
+      if defaults === UserDefaults.standard { SavedLinks.current = SavedLinks() }
     } catch {
       identityError = String(localized: "Creator channel links could not be saved.")
       Self.logger.error("Creator links save failed: \((error as NSError).domain) \((error as NSError).code)")

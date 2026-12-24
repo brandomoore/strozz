@@ -121,6 +121,8 @@ targets:
       - path: Strozz/Resources/StreamerAffinity.json
       - path: Strozz/Resources/KickAliases.json
       - path: tools/youtube-live/channels.json
+      - path: tools/creator-directory/verified-seed.json
+      - path: tools/creator-directory/profile-seed.json
       - path: Strozz/Views/RichChatLineView.swift
       - path: Strozz/Views/KickDirectoryView.swift
       - path: Strozz/Views/KickChannelDetailsView.swift
@@ -232,6 +234,8 @@ targets:
     sources:
       - path: Strozz
       - path: tools/youtube-live/channels.json
+      - path: tools/creator-directory/verified-seed.json
+      - path: tools/creator-directory/profile-seed.json
     dependencies:
       - package: Sentry
         product: Sentry

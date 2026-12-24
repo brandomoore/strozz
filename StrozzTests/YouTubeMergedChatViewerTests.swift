@@ -9,6 +9,38 @@ import XCTest
 
 @MainActor
 final class YouTubeMergedChatViewerTests: XCTestCase {
+  func testBundledVerificationDropsExpiredAndConflictingOwners() throws {
+    let seed = Data(#"""
+      {"one":{"id":"UCabcdefghijklmnopqrstuv","at":3000000000},
+       "two":{"id":"UCabcdefghijklmnopqrstuv","at":3000000000},
+       "old":{"id":"UCabcdefghijklmnopqrstuw","at":1},
+       "fresh":{"id":"UCabcdefghijklmnopqrstux","at":3000000000}}
+      """#.utf8)
+    XCTAssertEqual(try TwitchYouTubeAliasService.verifiedAliases(seed, now: Date(timeIntervalSince1970: 3000010)),
+                   ["fresh": "UCabcdefghijklmnopqrstux"])
+  }
+
+  func testHomeChecksUnlistedCardsWithoutPlaybackAndShowsLiveBadgeWithoutCount() async throws {
+    let service = YouTubeConcurrentViewersService(kick: KickDiscoveryService(follows: KickFollowingStore())) { _ in
+      .init(viewers: nil)
+    }
+    let twitch = FollowedChannel(id: "a", login: "unlisted_fixture", displayName: "A", title: "",
+      gameName: "", viewerCount: 33, thumbnailURL: nil, profileImageURL: nil, isLive: true)
+    let kick = KickChannel(slug: "fixture-b", displayName: "B", title: "", category: "", viewerCount: 12,
+      isLive: true, chatroomID: nil, imageURL: nil).followedChannel
+    for card in [twitch, kick] {
+      let target = try XCTUnwrap(service.target(for: card))
+      XCTAssertEqual(target, .profile(card.platform, card.login))
+      let updated = expectation(description: card.login)
+      withObservationTracking { _ = service.hasYouTubeSimulcast(card) } onChange: { updated.fulfill() }
+      let task = Task { await service.observe(target) }
+      defer { task.cancel() }
+      await fulfillment(of: [updated], timeout: 2)
+      XCTAssertTrue(service.hasYouTubeSimulcast(card))
+      XCTAssertEqual(service.total(for: card), card.viewerCount)
+    }
+  }
+
   func testPartialAliasDownloadKeepsBundledCreatorLinksAndAcceptsCorrections() throws {
     let download = Data(#"{"map":{"Fuslie":"UCNewID","unverified":"@notAnID"}}"#.utf8)
     let updated = try XCTUnwrap(TwitchYouTubeAliasService.aliases(includingDownload: download))
@@ -170,7 +202,7 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
     let service = YouTubeConcurrentViewersService(kick: KickDiscoveryService(follows: KickFollowingStore())) { target in
       XCTAssertEqual(target, .channel("@linked"))
       started.fulfill()
-      for await count in result { return count }
+      for await count in result { return .init(viewers: count) }
       return nil
     }
     var linked = KickChannel(slug: "stream", displayName: "Stream", title: "", category: "", viewerCount: 7,

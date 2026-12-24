@@ -23,13 +23,16 @@ final class YouTubeConcurrentViewersService {
   enum Target: Hashable, Sendable {
     case video(String), channel(String)
     case candidates(login: String, ids: [String])
+    case profile(LivePlatform, String)
   }
+
+  struct Broadcast: Sendable { let viewers: Int? }
 
   private let aliases = TwitchYouTubeAliasService.shared
   private let live = YouTubeLiveSnapshotService()
   private let kick: KickDiscoveryService
-  private let fetch: @Sendable (Target) async -> Int?
-  private var counts: [Target: Int] = [:]
+  private let fetch: @Sendable (Target) async -> Broadcast?
+  private var broadcasts: [Target: Broadcast] = [:]
   @ObservationIgnored private var lastFetched: [Target: Date] = [:]
   @ObservationIgnored private var observers: [Target: Int] = [:]
   @ObservationIgnored private var requests: [Target: Task<Void, Never>] = [:]
@@ -38,7 +41,7 @@ final class YouTubeConcurrentViewersService {
   private nonisolated static let userAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
-  init(kick: KickDiscoveryService, fetch: @escaping @Sendable (Target) async -> Int? = lookup) {
+  init(kick: KickDiscoveryService, fetch: @escaping @Sendable (Target) async -> Broadcast? = lookup) {
     self.kick = kick
     self.fetch = fetch
   }
@@ -99,6 +102,10 @@ final class YouTubeConcurrentViewersService {
 
   private func source(for channel: FollowedChannel) -> (lookup: Target?, known: Int?, live: Bool) {
     guard channel.isLive else { return (nil, nil, false) }
+    let root = PlatformLiveTarget(platform: channel.platform, channel: channel.login)
+    if channel.platform != .youtube, let saved = CreatorLiveSession.SavedLinks.current.sources(for: root) {
+      return source(linked: saved.youtube, attached: nil)
+    }
     let linked: String?
     switch channel.platform {
     case .twitch:
@@ -106,10 +113,15 @@ final class YouTubeConcurrentViewersService {
       if linked == nil, channel.youtube == nil, let ids = aliases.candidates[channel.channelKey], ids.count <= 4 {
         return (.candidates(login: channel.channelKey, ids: ids), nil, false)
       }
-    case .kick: linked = channel.youtubeTarget ?? kick.youtubeTargets[channel.channelKey]
+    case .kick:
+      let owner = CreatorSourceResolver.uniqueKey(for: channel.login, in: kick.links)
+      linked = owner.flatMap(twitchTarget) ?? channel.youtubeTarget ?? kick.youtubeTargets[channel.channelKey]
     case .youtube: linked = channel.login
     }
     if channel.platform == .youtube, let count = channel.viewerCount { return (nil, count, true) }
+    if linked == nil, channel.youtube == nil {
+      return (.profile(channel.platform, channel.login.lowercased()), nil, false)
+    }
     return source(linked: linked, attached: channel.youtube)
   }
 
@@ -131,17 +143,17 @@ final class YouTubeConcurrentViewersService {
   func hasYouTubeSimulcast(_ channel: FollowedChannel) -> Bool {
     guard channel.platform != .youtube else { return false }
     let source = source(for: channel)
-    return source.live || source.lookup.flatMap { counts[$0] } != nil
+    return source.live || source.lookup.flatMap { broadcasts[$0] } != nil
   }
 
   func youtubeCount(forTwitchLogin login: String) -> Int? {
     let source = source(linked: twitchTarget(login), attached: nil)
-    return source.known ?? source.lookup.flatMap { counts[$0] }
+    return source.known ?? source.lookup.flatMap { broadcasts[$0]?.viewers }
   }
 
   func total(for channel: FollowedChannel) -> Int? {
     let source = source(for: channel)
-    guard let youtube = source.known ?? source.lookup.flatMap({ counts[$0] }) else { return channel.combinedViewerCount }
+    guard let youtube = source.known ?? source.lookup.flatMap({ broadcasts[$0]?.viewers }) else { return channel.combinedViewerCount }
     return youtube + channel.livePlatformViewerCounts.filter { $0.platform != .youtube }.reduce(0) { $0 + $1.count }
   }
 
@@ -164,15 +176,17 @@ final class YouTubeConcurrentViewersService {
     let cutoff = Date().addingTimeInterval(-Self.minRefreshInterval)
     for (target, date) in lastFetched where date < cutoff && observers[target] == nil {
       lastFetched[target] = nil
-      counts[target] = nil
+      broadcasts[target] = nil
     }
     for target in observers.keys where requests[target] == nil && (lastFetched[target] ?? .distantPast) <= cutoff {
       guard requests.count < Self.maxConcurrency else { break }
+      if case .profile = target, broadcasts[target] == nil, let last = lastFetched[target],
+         Date().timeIntervalSince(last) < 900 { continue }
       requests[target] = Task(priority: .utility) {
         let value = await fetch(target)
         if !Task.isCancelled {
           lastFetched[target] = Date()
-          counts[target] = value
+          broadcasts[target] = value
         }
         requests[target] = nil
         scheduleVisible()
@@ -180,14 +194,18 @@ final class YouTubeConcurrentViewersService {
     }
   }
 
-  private nonisolated static func lookup(_ target: Target) async -> Int? {
+  private nonisolated static func lookup(_ target: Target) async -> Broadcast? {
     switch target {
-    case .video(let id): return await fetchConcurrentViewers(videoID: id)
-    case .channel(let channel): return try? await channelViewers(channel)
+    case .video(let id): return await fetchConcurrentViewers(videoID: id).map { Broadcast(viewers: $0) }
+    case .channel(let channel): return try? await Broadcast(viewers: channelViewers(channel))
+    case .profile(let platform, let login):
+      let root = PlatformLiveTarget(platform: platform, channel: login)
+      guard let channel = try? await CreatorSourceResolver.resolve(root).youtube, !Task.isCancelled else { return nil }
+      return try? await Broadcast(viewers: channelViewers(channel))
     case .candidates(let login, let ids):
       guard let match = await verifiedBroadcast(login: login, ids: ids) else { return nil }
-      if let viewers = match.viewers { return viewers }
-      return await fetchConcurrentViewers(videoID: match.id)
+      if let viewers = match.viewers { return Broadcast(viewers: viewers) }
+      return Broadcast(viewers: await fetchConcurrentViewers(videoID: match.id))
     }
   }
 

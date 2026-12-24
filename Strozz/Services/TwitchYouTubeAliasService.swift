@@ -2,6 +2,43 @@ import Foundation
 import Observation
 import OSLog
 
+struct CreatorProfileSeed: Decodable {
+  struct Profile: Decodable {
+    let login: String
+    let kick: String?
+    let youtube: [String]
+    let at: Date
+  }
+  struct Handle: Decodable { let handle: String; let id: String; let at: Date }
+  let profiles: [Profile]
+  let handles: [Handle]
+
+  static let bundled: [Profile] = {
+    do {
+      guard let url = Bundle.main.url(forResource: "profile-seed", withExtension: "json") else {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      let decoder = JSONDecoder()
+      decoder.dateDecodingStrategy = .millisecondsSince1970
+      let seed = try decoder.decode(Self.self, from: Data(contentsOf: url))
+      let now = Date()
+      var ids: [String: String] = [:]
+      for row in seed.handles where (0.0..<604800).contains(now.timeIntervalSince(row.at)) {
+        ids[row.handle] = row.id
+      }
+      return seed.profiles.compactMap { row in
+        guard (0.0..<2592000).contains(now.timeIntervalSince(row.at)) else { return nil }
+        let channels = row.youtube.map { ids[$0] ?? $0 }.filter { $0.wholeMatch(of: /UC[A-Za-z0-9_-]{22}/) != nil }
+        return Profile(login: row.login, kick: row.kick, youtube: channels, at: row.at)
+      }
+    } catch {
+      Logger(subsystem: "com.thatcube.Strozz", category: "creator-directory")
+        .error("Bundled creator profiles unavailable: \(error.localizedDescription)")
+      return []
+    }
+  }()
+}
+
 /// Maps a Twitch login to the same streamer's YouTube **channel ID** so the app
 /// can recognize when a streamer you follow on Twitch is also a YouTube
 /// streamer, and merge their live YouTube presence into one card. The two
@@ -33,8 +70,8 @@ final class TwitchYouTubeAliasService {
   private static let minFetchInterval: TimeInterval = 24 * 3600
 
   /// Lowercased Twitch login -> YouTube channel ID (case preserved).
-  private(set) var aliases: [String: String] = [:]
-  private(set) var candidates: [String: [String]] = [:]
+  private(set) var aliases: [String: String] = bundled
+  private(set) var candidates = combinedCandidates([:])
   @ObservationIgnored private var verifiedLive: [String: (id: String, at: Date)] = [:]
   @ObservationIgnored private var nextDirectoryRefresh = Date.distantPast
   private var loadedLocal = false
@@ -57,7 +94,7 @@ final class TwitchYouTubeAliasService {
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
       let entries = try await YouTubeConcurrentViewersService.directory(data)
       try Task.checkCancellation()
-      candidates = entries
+      candidates = Self.combinedCandidates(entries)
       nextDirectoryRefresh = Date().addingTimeInterval(86_400)
     } catch {
       if Task.isCancelled {
@@ -67,6 +104,19 @@ final class TwitchYouTubeAliasService {
           .warning("Candidate refresh failed: \((error as NSError).domain) \((error as NSError).code)")
       }
     }
+  }
+
+  private static func combinedCandidates(_ directory: [String: [String]]) -> [String: [String]] {
+    var result = directory
+    let reserved = Set(directory.values.joined()).union(bundled.values)
+    let profiles = CreatorProfileSeed.bundled
+    let claims = Dictionary(grouping: profiles.flatMap(\.youtube), by: { $0 })
+    for profile in profiles {
+      for id in profile.youtube where !reserved.contains(id) && claims[id]?.count == 1 {
+        result[profile.login, default: []].append(id)
+      }
+    }
+    return result
   }
 
   /// The YouTube channel ID for a streamer's Twitch login, or nil when there's
@@ -175,8 +225,32 @@ final class TwitchYouTubeAliasService {
       guard let (login, id) = alias(entry.twitchLogin, entry.youtubeChannelId) else { continue }
       aliases[login] = id
     }
+    do {
+      guard let url = Bundle.main.url(forResource: "verified-seed", withExtension: "json") else {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      let verified = try verifiedAliases(Data(contentsOf: url), now: Date())
+      let reserved = Set(aliases.values)
+      aliases.merge(verified.filter { !reserved.contains($0.value) }) { curated, _ in curated }
+    } catch {
+      Logger(subsystem: "com.thatcube.Strozz", category: "youtube-aliases")
+        .error("Verified creator links unavailable: \(error.localizedDescription)")
+    }
     return aliases
   }()
+
+  nonisolated static func verifiedAliases(_ data: Data, now: Date) throws -> [String: String] {
+    struct Entry: Decodable { let id: String; let at: Date }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .millisecondsSince1970
+    let entries = try decoder.decode([String: Entry].self, from: data)
+    let fresh = entries.filter { (0.0..<2592000).contains(now.timeIntervalSince($0.value.at)) }
+    let owners = Dictionary(grouping: fresh, by: \.value.id)
+    return fresh.compactMapValues { entry in
+      guard owners[entry.id]?.count == 1, entry.id.wholeMatch(of: /UC[A-Za-z0-9_-]{22}/) != nil else { return nil }
+      return entry.id
+    }
+  }
 
   private nonisolated static var cacheURL: URL? {
     guard

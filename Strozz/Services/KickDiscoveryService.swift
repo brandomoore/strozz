@@ -223,8 +223,13 @@ final class KickDiscoveryService {
 
   func mergedFollowing(_ twitch: [FollowedChannel], liveOnly: Bool = false) -> [FollowedChannel] {
     let selection = StreamPlatformPreferences.shared.selection
-    return KickUnifiedFeed.merge(twitch: selection.filter(twitch),
-      kick: selection.includesKick ? directory : [], links: links)
+    let visible = selection.filter(twitch)
+    let followedPeers = Set(visible.filter { $0.platform == .twitch && $0.isLive }.compactMap { links[$0.channelKey] })
+    let peers = recommended.filter { followedPeers.contains($0.slug) && $0.isLive }
+    let followedKeys = Set(directory.map(\.slug)).union(visible.filter { $0.platform == .kick }.map(\.login))
+    return KickUnifiedFeed.merge(twitch: visible,
+      kick: selection.includesKick ? directory + peers : [], links: links)
+      .filter { $0.platform != .kick || followedKeys.contains($0.login) }
       .filter { !liveOnly || $0.isLive }
       .sorted {
         if $0.isLive != $1.isLive { return $0.isLive }
@@ -271,7 +276,10 @@ final class KickDiscoveryService {
     let roster = follows.document?.follows ?? []
     let rosterSlugs = Set(roster.map(\.slug))
     var seen = Set<String>()
-    let candidates = twitch.filter {
+    let candidates = twitch.sorted {
+      if $0.isLive != $1.isLive { return $0.isLive }
+      return ($0.kick != nil || $0.kickTarget != nil) && $1.kick == nil && $1.kickTarget == nil
+    }.filter {
       selection.includesTwitch
         && $0.platform == .twitch && seen.insert($0.login.lowercased()).inserted
     }
@@ -287,6 +295,9 @@ final class KickDiscoveryService {
       } else if let known = knownLinks[channel.login.lowercased()] {
         if links[channel.channelKey] != known { links[channel.channelKey] = known }
         nextLinkAttempt[channel.login.lowercased()] = .distantFuture
+      } else if let slug = channel.kick?.slug ?? channel.kickTarget, !knownLinks.values.contains(slug) {
+        links[channel.channelKey] = slug
+        nextLinkAttempt[channel.channelKey] = Date().addingTimeInterval(3600)
       }
     }
     let loaded = await Self.loadChannels(roster.map(\.slug), load: load) {
