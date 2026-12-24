@@ -5,12 +5,17 @@ name: Refresh YouTube live snapshot
 # from raw.githubusercontent.com. Lets a stream card show a streamer's YouTube
 # presence next to Twitch without any per-device YouTube API calls.
 #
-# At most 160 one-unit requests/run (7,680 per 48 scheduled runs).
+# Scheduled: 160 one-unit requests/run. Manual backfill: up to 5,500 instead.
 
 on:
   schedule:
     - cron: "*/30 * * * *" # every 30 minutes — adjust for catalog size/quota
   workflow_dispatch:
+    inputs:
+      backfill:
+        description: Verify up to 4,500 channels once (up to 5,500 quota units)
+        type: boolean
+        default: false
 
 permissions:
   contents: write # push the regenerated files to the `data` branch
@@ -22,7 +27,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: ${{ inputs.backfill && 35 || 12 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,6 +60,7 @@ jobs:
 
       - name: Generate snapshot
         env:
+          CREATOR_BACKFILL: ${{ inputs.backfill }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           KICK_ALIASES_OUTPUT: ${{ runner.temp }}/kick-aliases.json
           YOUTUBE_LIVE_OUTPUT: ${{ runner.temp }}/youtube-live.json

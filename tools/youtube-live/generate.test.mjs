@@ -115,6 +115,27 @@ test("popular creators jump the cursor without starving rotation or promoting an
   assert.ok(second.requests <= 160);
 });
 
+test("manual backfill covers the full directory once and carries verified links into normal rotation", async () => {
+  const youtube = Array.from({ length: 3900 }, (_, i) => candidate(`user${10000 + i}`, i + 1));
+  const directory = { youtube, priority: ["user10000", "user10002"] };
+  const load = mockAPI([live(3900, "https://twitch.tv/user13899")]);
+  const seen = new Set();
+  const result = await generate(curated, directory, {}, now, async (path, params) => {
+    if (path === "playlistItems") {
+      assert.equal(params.maxResults, "10");
+      assert.ok(!seen.has(params.playlistId));
+      seen.add(params.playlistId);
+    }
+    return load(path, params);
+  }, true);
+  assert.equal(seen.size, 3901);
+  assert.ok(result.requests <= 5500);
+  assert.equal(result.aliases.map.user13899, channel(3900));
+  const next = await generate(curated, directory, result.state, now + 1000, load);
+  assert.equal(next.aliases.map.user13899, channel(3900));
+  assert.ok(next.requests <= 160);
+});
+
 test("catalog failures do not become successful empty downloads", async () => {
   await assert.rejects(generate({ channels: [] }, { youtube: [] }, {}, now), /Empty/);
   await assert.rejects(generate(curated, { youtube: [] }, { confirmed: { user: {} } }, now), /Missing/);

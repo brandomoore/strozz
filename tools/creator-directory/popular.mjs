@@ -37,13 +37,13 @@ async function twitchQuery(query, variables = {}) {
   return (await response.json()).data;
 }
 
-async function twitch() {
+async function twitch(wide = false) {
   const fields = "edges { node { viewersCount broadcaster { login channel { socialMedias { url } } } } }";
   const query = `{
     streams(first:30, options:{sort:VIEWER_COUNT}) { ${fields} }
     english: streams(first:30, options:{sort:VIEWER_COUNT,broadcasterLanguages:[EN]}) { ${fields} }
-    games(first:12, options:{sort:VIEWER_COUNT}) { edges { node {
-      streams(first:15, sort:VIEWER_COUNT) { ${fields} }
+    games(first:${wide ? 30 : 12}, options:{sort:VIEWER_COUNT}) { edges { node {
+      streams(first:${wide ? 30 : 15}, sort:VIEWER_COUNT) { ${fields} }
     } } }
   }`;
   const data = await twitchQuery(query);
@@ -109,11 +109,11 @@ async function resolveHandle(handle) {
   return html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]{22})"/)?.[1];
 }
 
-export async function collect(previous, now, sources = { twitch, kick, youtube, resolveHandle, kickYouTube }) {
+export async function collect(previous, now, sources = { twitch, kick, youtube, resolveHandle, kickYouTube }, wide = false) {
   const result = {};
   await Promise.all(["twitch", "kick", "youtube"].map(async name => {
     try {
-      const rows = await sources[name]();
+      const rows = await sources[name](wide);
       if (!rows.length) throw new Error("empty ranking");
       result[name] = { at: now, rows };
     } catch (error) {
@@ -140,7 +140,7 @@ export async function collect(previous, now, sources = { twitch, kick, youtube, 
     }
   }
   const pending = [...new Set([...profiles.values()].sort((a, b) => b.viewers - a.viewers)
-    .flatMap(row => row.youtube).filter(id => id.startsWith("@") && !handles.has(id)))].slice(0, 24);
+    .flatMap(row => row.youtube).filter(id => id.startsWith("@") && !handles.has(id)))].slice(0, wide ? 350 : 24);
   let failures = 0;
   async function worker() {
     while (pending.length) {
@@ -203,7 +203,8 @@ export function prioritize(directory, popular) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const directory = JSON.parse(await readFile(process.env.CREATOR_DIRECTORY_INPUT, "utf8"));
-  const popular = await collect({}, Date.now());
+  const seed = JSON.parse(await readFile(new URL("./profile-seed.json", import.meta.url), "utf8"));
+  const popular = await collect(seed, Date.now(), undefined, process.argv.includes("--wide"));
   const { priority, direct, youtube } = prioritize(directory, popular);
   if (!popular.profiles.length) throw new Error("No published profiles to seed");
   const profiles = popular.profiles.map(({ login, kick, youtube, at }) => ({ login, kick, youtube, at }));

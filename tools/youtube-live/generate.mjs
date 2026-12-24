@@ -2,11 +2,9 @@
 // weekly directory so adding thousands of candidates doesn't multiply API cost.
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { collect, prioritize } from "../creator-directory/popular.mjs";
 
-const channelLimit = 120;
-const requestLimit = 160;
-const videosPerChannel = 5;
 const maxAge = 30 * 86400_000;
 const channelID = /^UC[A-Za-z0-9_-]{22}$/;
 
@@ -23,7 +21,7 @@ async function api(path, params) {
     if (path === "playlistItems" && ["playlistNotFound", "playlistItemsNotAccessible", "playlistForbidden"].includes(reason)) {
       return [];
     }
-    throw new Error(`YouTube ${path}: HTTP ${res.status} (${reason})`);
+    throw Object.assign(new Error(`YouTube ${path}: HTTP ${res.status} (${reason})`), { status: res.status });
   }
   if (!Array.isArray(data.items)) throw new Error(`Missing ${path} response`);
   return data.items;
@@ -55,14 +53,26 @@ function isLive(video, now) {
     && Date.parse(details?.actualStartTime) <= now;
 }
 
-export async function generate(catalog, directory, previous, now, load = api) {
+export async function generate(catalog, directory, previous, now, load = api, backfill = false) {
+  const channelLimit = backfill ? 4500 : 120;
+  const requestLimit = backfill ? 5500 : 160;
+  const videosPerChannel = backfill ? 10 : 5;
   if (!directory.youtube.length && Object.keys(previous.confirmed ?? {}).length) {
     throw new Error("Missing creator directory");
   }
   let requests = 0;
-  const request = (path, params) => {
-    if (++requests > requestLimit) throw new Error("YouTube refresh request budget exceeded");
-    return load(path, params);
+  const request = async (path, params) => {
+    for (let attempt = 0; ; attempt++) {
+      if (++requests > requestLimit) throw new Error("YouTube refresh request budget exceeded");
+      try {
+        return await load(path, params);
+      } catch (error) {
+        const transient = error.name === "TimeoutError" || error instanceof TypeError
+          || error.status === 429 || error.status >= 500;
+        if (!backfill || !transient || attempt >= 2) throw error;
+        await delay(1000 * 2 ** attempt);
+      }
+    }
   };
   const curated = new Map();
   for (const entry of catalog.channels) {
@@ -119,12 +129,18 @@ export async function generate(catalog, directory, previous, now, load = api) {
   }
   const profiles = await batched(request, "channels", "snippet", batch.flatMap(entry => entry.ids));
   const uploads = new Map();
-  for (const id of ids) {
-    const items = await request("playlistItems", {
-      part: "contentDetails", maxResults: String(videosPerChannel), playlistId: `UU${id.slice(2)}`,
-    });
-    uploads.set(id, items.map(item => item.contentDetails?.videoId).filter(Boolean));
+  const pending = ids.values();
+  async function loadUploads() {
+    for (const id of pending) {
+      const items = await request("playlistItems", {
+        part: "contentDetails", maxResults: String(videosPerChannel), playlistId: `UU${id.slice(2)}`,
+      });
+      uploads.set(id, items.map(item => item.contentDetails?.videoId).filter(Boolean));
+      if (backfill && uploads.size % 500 === 0) console.log(`Checked ${uploads.size}/${ids.length} playlists`);
+    }
   }
+  await Promise.all(Array.from({ length: backfill ? 5 : 1 }, loadUploads));
+  if (backfill) console.log(`Checked ${batch.length} of ${eligible.length} eligible creators, ${uploads.size} playlists including curated channels`);
   const details = await batched(request, "videos", "snippet,liveStreamingDetails", [...new Set([...uploads.values()].flat())]);
   const videos = id => uploads.get(id).map(key => details.get(key)).filter(v => v?.snippet?.channelId === id);
   for (const { login, ids, kick } of batch) {
@@ -200,7 +216,8 @@ async function main() {
   const now = Date.now();
   const popular = await collect(previous.popular ?? await read("tools/creator-directory/profile-seed.json"), now);
   const directory = prioritize(weekly, popular);
-  const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, now);
+  const backfill = process.env.CREATOR_BACKFILL === "true";
+  const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, now, api, backfill);
   state.popular = popular;
   console.log(`${popular.profiles.length} recent Twitch profiles, ${directory.priority.length} ranked candidates`);
   const seed = await read("Strozz/Resources/KickAliases.json");

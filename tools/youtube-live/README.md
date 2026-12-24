@@ -70,8 +70,16 @@ Learned YouTube links expire after 30 days without broadcast evidence. Only
 freshly checked curated or verified priority channels contribute to the live snapshot.
 Missing directory entries, private broadcasts and infrequent streams can be missed.
 
-The job caps YouTube Data API requests at 160 one-unit calls per run (7,680 for
-48 runs, against the default 10,000 daily quota). Manual runs share that quota.
+Scheduled runs cap YouTube Data API requests at 160 one-unit calls per run
+(7,680 for 48 runs, against the default 10,000 daily quota). Manual runs share
+that quota. Only select **backfill** on a manual dispatch with enough headroom:
+it checks up to 4,500 channels, ten uploads each, with a 5,500-call ceiling
+including retries. This replaces, rather than supplements, that run's normal
+batch. A preview produces the same artifacts but does not update `data`.
+
+For a wider local profile seed, add `--wide` to the command above. It samples
+30 streams in each of the top 30 Twitch categories, resolves up to 350 handles
+and carries forward unexpired public links from the existing seed.
 There is no paid directory, model inference or per-device API key.
 
 ## Setup
