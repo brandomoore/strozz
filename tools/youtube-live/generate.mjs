@@ -2,6 +2,7 @@
 // weekly directory so adding thousands of candidates doesn't multiply API cost.
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { collect, prioritize } from "../creator-directory/popular.mjs";
 
 const channelLimit = 120;
 const requestLimit = 160;
@@ -93,14 +94,28 @@ export async function generate(catalog, directory, previous, now, load = api) {
     }
   }
 
-  // A persistent cursor makes progress even when scheduled runs are delayed.
-  const start = Math.max(0, eligible.findIndex(entry => entry.login > (previous.through ?? "")));
+  // Leave at least a third of the remaining budget for the long tail.
+  const byLogin = new Map(eligible.map(row => [row.login, row]));
   const batch = [];
   const ids = [...reserved];
+  const largestGroup = eligible.reduce((max, row) => Math.max(max, row.ids.length), 0);
+  const priorityLimit = Math.min(limit - largestGroup, ids.length + Math.floor((limit - ids.length) * 2 / 3));
+  for (const login of directory.priority ?? []) {
+    const entry = byLogin.get(login);
+    if (!entry || ids.length + entry.ids.length > priorityLimit) continue;
+    batch.push(entry);
+    ids.push(...entry.ids);
+    byLogin.delete(login);
+  }
+  const priorityIDs = new Set(ids);
+  const start = Math.max(0, eligible.findIndex(entry => entry.login > (previous.through ?? "")));
+  let through = "";
   for (const entry of eligible.slice(start)) {
+    if (!byLogin.has(entry.login)) continue;
     if (ids.length + entry.ids.length > limit) break;
     ids.push(...entry.ids);
     batch.push(entry);
+    through = entry.login;
   }
   const profiles = await batched(request, "channels", "snippet", batch.flatMap(entry => entry.ids));
   const uploads = new Map();
@@ -137,21 +152,21 @@ export async function generate(catalog, directory, previous, now, load = api) {
     else if (streaming.length > 1) confirmed.delete(login);
   }
 
-  // Only curated channels are polled every run. A rotating discovery sample
-  // must never become a stale live indicator for a learned channel.
+  // Only report fresh live observations, never persisted live flags.
   const streams = {};
-  for (const id of reserved) {
+  const map = Object.fromEntries([...curated, ...Array.from(confirmed, ([login, entry]) => [login, entry.id])]);
+  for (const id of Object.values(map)) {
+    if (!priorityIDs.has(id)) continue;
     const video = videos(id).find(video => isLive(video, now));
     if (!video) continue;
     const count = video.liveStreamingDetails?.concurrentViewers;
     streams[id] = { live: true, viewers: count == null ? null : Number(count),
       videoId: video.id, title: video.snippet.title ?? null };
   }
-  const map = Object.fromEntries([...curated, ...Array.from(confirmed, ([login, entry]) => [login, entry.id])]);
   return {
     snapshot: { generatedAt: new Date(now).toISOString(), streams },
     aliases: { map },
-    state: { through: batch.at(-1)?.login ?? "", confirmed: Object.fromEntries(confirmed) },
+    state: { through, confirmed: Object.fromEntries(confirmed) },
     requests,
   };
 }
@@ -159,9 +174,16 @@ export async function generate(catalog, directory, previous, now, load = api) {
 export function kickAliases(seed, directory, state) {
   const map = new Map(Object.entries(seed));
   const reserved = new Set(map.values());
+  for (const [login, slug] of Object.entries(directory.direct ?? {})) {
+    if (!map.has(login) && !reserved.has(slug)) {
+      map.set(login, slug);
+      reserved.add(slug);
+    }
+  }
   for (const { login, kick } of directory.youtube) {
     if (kick && state.confirmed[login]?.kick === kick && !map.has(login) && !reserved.has(kick)) {
       map.set(login, kick);
+      reserved.add(kick);
     }
   }
   return Object.fromEntries(map);
@@ -171,11 +193,16 @@ async function main() {
   if (!process.env.YOUTUBE_API_KEY) throw new Error("YOUTUBE_API_KEY missing; retaining published data");
   const read = async path => JSON.parse(await readFile(path, "utf8"));
   const catalog = await read("tools/youtube-live/channels.json");
-  const directory = process.env.CREATOR_DIRECTORY_INPUT
+  const weekly = process.env.CREATOR_DIRECTORY_INPUT
     ? await read(process.env.CREATOR_DIRECTORY_INPUT) : { youtube: [] };
   const previous = process.env.DISCOVERY_INPUT ? await read(process.env.DISCOVERY_INPUT) : {};
-  if (process.env.CREATOR_DIRECTORY_INPUT && !directory.youtube.length) throw new Error("Empty creator directory");
-  const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, Date.now());
+  if (process.env.CREATOR_DIRECTORY_INPUT && !weekly.youtube.length) throw new Error("Empty creator directory");
+  const now = Date.now();
+  const popular = await collect(previous.popular ?? {}, now);
+  const directory = prioritize(weekly, popular);
+  const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, now);
+  state.popular = popular;
+  console.log(`${popular.profiles.length} recent Twitch profiles, ${directory.priority.length} ranked candidates`);
   const seed = await read("Strozz/Resources/KickAliases.json");
   const kick = kickAliases(seed.map, directory, state);
   await writeFile(process.env.KICK_ALIASES_OUTPUT ?? "kick-aliases.json",

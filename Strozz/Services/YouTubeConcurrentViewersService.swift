@@ -1,4 +1,3 @@
-import OSLog
 import SwiftUI
 
 /// Resolves the *live concurrent viewer* count ("watching now") for a YouTube
@@ -31,8 +30,6 @@ final class YouTubeConcurrentViewersService {
   private let kick: KickDiscoveryService
   private let fetch: @Sendable (Target) async -> Int?
   private var counts: [Target: Int] = [:]
-  private var candidates: [String: [String]] = [:]
-  @ObservationIgnored private var nextDirectoryRefresh = Date.distantPast
   @ObservationIgnored private var lastFetched: [Target: Date] = [:]
   @ObservationIgnored private var observers: [Target: Int] = [:]
   @ObservationIgnored private var requests: [Target: Task<Void, Never>] = [:]
@@ -50,28 +47,34 @@ final class YouTubeConcurrentViewersService {
     while !Task.isCancelled {
       async let aliasesReady: Void = aliases.refreshIfNeeded()
       async let snapshotReady: Void = live.refreshIfNeeded()
-      async let directoryReady: Void = refreshDirectory()
+      async let directoryReady: Void = aliases.refreshDirectory()
       _ = await (aliasesReady, snapshotReady, directoryReady)
       do { try await Task.sleep(for: .seconds(120)) } catch { return }
     }
   }
 
-  private func refreshDirectory() async {
-    guard Date() >= nextDirectoryRefresh else { return }
-    let url = URL(string: "https://raw.githubusercontent.com/brandomoore/strozz/data/creator-directory.json")!
-    do {
-      let (data, response) = try await NetworkClient.api.data(for: URLRequest(url: url, timeoutInterval: 12))
-      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-      let entries = try await Self.directory(data)
-      try Task.checkCancellation()
-      candidates = entries
-      nextDirectoryRefresh = Date().addingTimeInterval(86_400)
-    } catch {
-      if !Task.isCancelled {
-        Logger(subsystem: "com.thatcube.Strozz", category: "creator-directory")
-          .warning("Candidate refresh failed: \((error as NSError).domain) \((error as NSError).code)")
-      }
+  static func discoverChannel(login: String, excluding current: String?) async -> String? {
+    let aliases = TwitchYouTubeAliasService.shared
+    let login = login.lowercased()
+    if let recent = aliases.recentlyVerifiedChannel(for: login), recent != current { return recent }
+    await aliases.refreshDirectory()
+    guard let ids = aliases.candidates[login], ids.count <= 4 else { return nil }
+    return await verifiedBroadcast(login: login, ids: ids.filter { $0 != current })?.channel
+  }
+
+  private nonisolated static func verifiedBroadcast(login: String, ids: [String]) async
+    -> (channel: String, id: String, viewers: Int?)? {
+    var match: (channel: String, id: String, viewers: Int?)?
+    for id in ids {
+      guard !Task.isCancelled else { return nil }
+      guard let live = try? await AltSourceService.resolveLiveBroadcast(from: id, requiringTwitch: login) else { continue }
+      guard match == nil else { return nil }
+      match = (id, live.id, live.viewers)
     }
+    if let match, !Task.isCancelled {
+      await TwitchYouTubeAliasService.shared.rememberLiveChannel(match.channel, for: login)
+    }
+    return match
   }
 
   nonisolated static func directory(_ data: Data) async throws -> [String: [String]] {
@@ -100,7 +103,7 @@ final class YouTubeConcurrentViewersService {
     switch channel.platform {
     case .twitch:
       linked = twitchTarget(channel.login) ?? channel.youtubeTarget ?? channel.kick?.youtubeTarget
-      if linked == nil, channel.youtube == nil, let ids = candidates[channel.channelKey], ids.count <= 4 {
+      if linked == nil, channel.youtube == nil, let ids = aliases.candidates[channel.channelKey], ids.count <= 4 {
         return (.candidates(login: channel.channelKey, ids: ids), nil, false)
       }
     case .kick: linked = channel.youtubeTarget ?? kick.youtubeTargets[channel.channelKey]
@@ -182,14 +185,7 @@ final class YouTubeConcurrentViewersService {
     case .video(let id): return await fetchConcurrentViewers(videoID: id)
     case .channel(let channel): return try? await channelViewers(channel)
     case .candidates(let login, let ids):
-      var match: (id: String, viewers: Int?)?
-      for id in ids {
-        guard !Task.isCancelled else { return nil }
-        guard let live = try? await AltSourceService.resolveLiveBroadcast(from: id, requiringTwitch: login) else { continue }
-        guard match == nil else { return nil }
-        match = live
-      }
-      guard let match else { return nil }
+      guard let match = await verifiedBroadcast(login: login, ids: ids) else { return nil }
       if let viewers = match.viewers { return viewers }
       return await fetchConcurrentViewers(videoID: match.id)
     }

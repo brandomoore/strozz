@@ -38,8 +38,8 @@ jobs:
         with:
           ref: data
           path: published
-      - name: Preview fresh candidates on non-main dispatches
-        if: github.ref != 'refs/heads/main'
+      - name: Preview fresh candidates if the weekly directory is missing
+        if: github.ref != 'refs/heads/main' && hashFiles('published/creator-directory.json') == ''
         env:
           CREATOR_DIRECTORY_OUTPUT: published/creator-directory.json
         run: node tools/creator-directory/generate.mjs
@@ -61,6 +61,18 @@ jobs:
           TWITCH_YOUTUBE_ALIASES_OUTPUT: ${{ runner.temp }}/twitch-youtube-aliases.json
           DISCOVERY_OUTPUT: ${{ runner.temp }}/youtube-discovery.json
         run: node tools/youtube-live/generate.mjs
+
+      - name: Keep the preview catalogs without publishing to clients
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: creator-preview
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/youtube-discovery.json
+            ${{ runner.temp }}/twitch-youtube-aliases.json
+            ${{ runner.temp }}/kick-aliases.json
+            ${{ runner.temp }}/youtube-live.json
 
       - name: Publish to data branch
         if: github.ref == 'refs/heads/main'

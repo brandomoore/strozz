@@ -227,7 +227,8 @@ TestFlight build.
 Use **Linked creator channels** in TV chat settings or mobile playback/chat
 settings to add or correct this creator's Twitch, Kick, and YouTube accounts.
 Links are saved on this device and restored when opening a linked account.
-Automatic discovery uses curated mappings or explicit public profile links,
+Automatic discovery checks a shared catalog that prioritizes popular streams
+and falls back to public profile links and verified live YouTube broadcasts,
 not an assumption that matching handles identify the same person. Keep the
 primary account and currently playing account linked; switch video before
 removing a playing peer. Unknown or ambiguous accounts need an explicit link.

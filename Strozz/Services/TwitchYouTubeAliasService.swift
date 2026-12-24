@@ -34,7 +34,40 @@ final class TwitchYouTubeAliasService {
 
   /// Lowercased Twitch login -> YouTube channel ID (case preserved).
   private(set) var aliases: [String: String] = [:]
+  private(set) var candidates: [String: [String]] = [:]
+  @ObservationIgnored private var verifiedLive: [String: (id: String, at: Date)] = [:]
+  @ObservationIgnored private var nextDirectoryRefresh = Date.distantPast
   private var loadedLocal = false
+
+  func rememberLiveChannel(_ id: String, for login: String) {
+    verifiedLive[login] = (id, Date())
+  }
+
+  func recentlyVerifiedChannel(for login: String) -> String? {
+    guard let match = verifiedLive[login], Date().timeIntervalSince(match.at) < 300 else { return nil }
+    return match.id
+  }
+
+  func refreshDirectory() async {
+    guard Date() >= nextDirectoryRefresh else { return }
+    nextDirectoryRefresh = Date().addingTimeInterval(120)
+    let url = URL(string: "https://raw.githubusercontent.com/brandomoore/strozz/data/creator-directory.json")!
+    do {
+      let (data, response) = try await NetworkClient.api.data(for: URLRequest(url: url, timeoutInterval: 12))
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+      let entries = try await YouTubeConcurrentViewersService.directory(data)
+      try Task.checkCancellation()
+      candidates = entries
+      nextDirectoryRefresh = Date().addingTimeInterval(86_400)
+    } catch {
+      if Task.isCancelled {
+        nextDirectoryRefresh = .distantPast
+      } else {
+        Logger(subsystem: "com.thatcube.Strozz", category: "creator-directory")
+          .warning("Candidate refresh failed: \((error as NSError).domain) \((error as NSError).code)")
+      }
+    }
+  }
 
   /// The YouTube channel ID for a streamer's Twitch login, or nil when there's
   /// no known mapping (the caller then renders Twitch-only).

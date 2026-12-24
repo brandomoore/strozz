@@ -54,10 +54,13 @@ enum CreatorSourceResolver {
     case .twitch:
       result.kick = kickAliases.kickSlug(forTwitchLogin: root.channel)
       result.youtube = youtubeAliases.youtubeChannelID(forTwitchLogin: root.channel)
+        ?? youtubeAliases.recentlyVerifiedChannel(for: root.channel.lowercased())
     case .kick:
+      result.twitch = uniqueKey(for: root.channel, in: kickAliases.aliases)
+      result.youtube = result.twitch.flatMap { youtubeAliases.youtubeChannelID(forTwitchLogin: $0) }
+      if result.twitch != nil, result.youtube != nil { return result }
       let channel = try await KickPlaybackService.channel(root.channel)
       result.youtube = channel.youtubeTarget
-      result.twitch = uniqueKey(for: root.channel, in: kickAliases.aliases)
       if result.twitch == nil, let youtube = channel.youtubeTarget {
         result.twitch = uniqueKey(for: youtube, in: youtubeAliases.aliases, youtube: true)
       }
@@ -80,7 +83,8 @@ enum CreatorSourceResolver {
       if let alias = youtubeAliases.youtubeChannelID(forTwitchLogin: twitch), result.youtube == nil {
         result.youtube = alias
       }
-      if selection.includesTwitch, let profile = await ChannelProfileService.fetch(login: twitch) {
+      if selection.includesTwitch, result.kick == nil || result.youtube == nil,
+         let profile = await ChannelProfileService.fetch(login: twitch) {
         if result.kick == nil {
           let links = Set(profile.socialLinks.compactMap { kickTarget($0.url) })
           if links.count == 1 { result.kick = links.first }
@@ -182,6 +186,8 @@ final class CreatorLiveSession {
   private var youtubeCount: Int?
   private var youtubeObservedAt: Date?
   private var youtubeAttemptedAt: Date?
+  private var automaticLinks = false
+  private var discoveryAttemptedAt: Date?
   private var statisticsRevision = 0
   private var statisticsFlight: UUID?
   private var statisticsRefreshPending = false
@@ -189,6 +195,7 @@ final class CreatorLiveSession {
   private let loadTwitch: (String) async -> CreatorViewerSnapshot
   private let loadKick: (String) async throws -> KickChannel
   private let loadYouTube: (String) async -> CreatorViewerSnapshot
+  private let discoverYouTube: (String, String?) async -> String?
   private let wait: () async throws -> Void
   private let now: () -> Date
   private let defaults: UserDefaults?
@@ -200,6 +207,7 @@ final class CreatorLiveSession {
        loadTwitch: @escaping (String) async -> CreatorViewerSnapshot = CreatorLiveSession.twitchViewers,
        loadKick: @escaping (String) async throws -> KickChannel = { try await KickPlaybackService.channel($0) },
        loadYouTube: @escaping (String) async -> CreatorViewerSnapshot = CreatorLiveSession.youtubeViewers,
+       discoverYouTube: @escaping (String, String?) async -> String? = YouTubeConcurrentViewersService.discoverChannel,
        wait: @escaping () async throws -> Void = { try await Task.sleep(for: .seconds(30)) },
        now: @escaping () -> Date = Date.init, defaults: UserDefaults? = .standard) {
     self.chat = chat
@@ -208,6 +216,7 @@ final class CreatorLiveSession {
     self.loadTwitch = loadTwitch
     self.loadKick = loadKick
     self.loadYouTube = loadYouTube
+    self.discoverYouTube = discoverYouTube
     self.wait = wait
     self.now = now
     self.defaults = defaults
@@ -269,12 +278,14 @@ final class CreatorLiveSession {
     if sources?.contains(root) == true { return }
     stop()
     let saved = SavedLinks(defaults: defaults).sources(for: root)
+    automaticLinks = saved == nil
+    discoveryAttemptedAt = nil
     sources = saved ?? CreatorLiveSources(root: root)
     videoTarget = root
     suspended = false
     identityError = nil
     apply()
-    if saved == nil { resolveLinks() }
+    if automaticLinks { resolveLinks() }
     startStatistics()
   }
 
@@ -325,6 +336,7 @@ final class CreatorLiveSession {
       identityError = nil
       resolveTask?.cancel()
       resolveTask = nil
+      automaticLinks = false
       guard changed != previous else { saveSources(); return }
       generation = UUID()
       resolveTask?.cancel()
@@ -361,7 +373,7 @@ final class CreatorLiveSession {
     statisticsYoutube = nil
     apply()
     if sources != nil, !suspended {
-      resolveLinks()
+      if automaticLinks { resolveLinks() }
       startStatistics()
     }
   }
@@ -425,10 +437,12 @@ final class CreatorLiveSession {
           current.set(target)
         }
         sources = current
+        resolveTask = nil
         apply()
         await refreshStatistics(epoch: epoch)
       } catch {
         guard let self, !Task.isCancelled, generation == epoch else { return }
+        resolveTask = nil
         identityError = String(localized: "Some linked channels could not be resolved.")
         Self.logger.warning("Creator links unavailable: \((error as NSError).domain) \((error as NSError).code)")
       }
@@ -524,17 +538,36 @@ final class CreatorLiveSession {
         Self.logger.warning("Creator Kick statistics unavailable: \((error as NSError).domain) \((error as NSError).code)")
       }
     }
+    var needsDiscovery = links.youtube == nil
     if let youtube = links.youtube {
       if youtubeAttemptedAt.map({ now().timeIntervalSince($0) >= 90 }) ?? true {
         youtubeAttemptedAt = now()
         let result = await loadYouTube(youtube)
         guard epoch == generation, sources?.youtube == youtube,
           !Task.isCancelled, !suspended else { return }
+        if case .live = result { needsDiscovery = false } else { needsDiscovery = true }
         if result != .unknown {
           if case .live(let count) = result { youtubeCount = count } else { youtubeCount = nil }
           youtubeObservedAt = now()
         }
       }
+    }
+    guard needsDiscovery, automaticLinks, resolveTask == nil, let twitch = links.twitch,
+      links.root.platform != .youtube, videoTarget?.platform != .youtube,
+      sources?.youtube == links.youtube, youtubeChatEnabled,
+      now().timeIntervalSince(discoveryAttemptedAt ?? .distantPast) >= 300 else { return }
+    discoveryAttemptedAt = now()
+    let discover = discoverYouTube
+    resolveTask = Task { [weak self] in
+      let id = await discover(twitch, links.youtube)
+      guard let self, epoch == generation, !Task.isCancelled else { return }
+      resolveTask = nil
+      guard let id, automaticLinks, !suspended, youtubeChatEnabled,
+        sources?.youtube == links.youtube, videoTarget?.platform != .youtube,
+        availableSources?.twitch == twitch else { return }
+      sources?.youtube = id
+      apply()
+      await refreshStatistics(epoch: epoch)
     }
   }
 
@@ -612,6 +645,7 @@ final class CreatorLiveSession {
   }
 
   private func saveSources() {
+    automaticLinks = false
     guard let defaults, let sources else { return }
     do {
       var saved: [CreatorLiveSources] = []

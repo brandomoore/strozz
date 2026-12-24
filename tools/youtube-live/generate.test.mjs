@@ -100,6 +100,21 @@ test("rotation wraps, keeps whole creators together and budgets curated handle r
   assert.equal(visited.size, youtube.length);
 });
 
+test("popular creators jump the cursor without starving rotation or promoting an unverified channel", async () => {
+  const youtube = Array.from({ length: 200 }, (_, i) => candidate(`user${1000 + i}`, i + 1));
+  const priority = youtube.map(row => row.login).reverse();
+  const directory = { youtube, priority, direct: { popular: "other-name" } };
+  const load = mockAPI([live(200, "https://twitch.tv/user1199"), live(199)]);
+  const first = await generate(curated, directory, {}, now, load);
+  assert.equal(first.aliases.map.user1199, channel(200));
+  assert.equal(first.aliases.map.user1198, undefined);
+  assert.equal(first.snapshot.streams[channel(200)].viewers, 123);
+  assert.deepEqual(kickAliases({}, directory, first.state), { popular: "other-name" });
+  const second = await generate(curated, directory, first.state, now, load);
+  assert.ok(second.state.through > first.state.through);
+  assert.ok(second.requests <= 160);
+});
+
 test("catalog failures do not become successful empty downloads", async () => {
   await assert.rejects(generate({ channels: [] }, { youtube: [] }, {}, now), /Empty/);
   await assert.rejects(generate(curated, { youtube: [] }, { confirmed: { user: {} } }, now), /Missing/);

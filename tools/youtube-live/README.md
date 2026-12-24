@@ -29,26 +29,39 @@ not verified links. The apps download this public file independently of Home's
 first load. For visible Twitch cards without a known link, they can check up to
 four candidate channels per creator. Only one live player with the expected
 channel ID and an unambiguous Twitch backlink in its own description can add
-viewers. The `youtube-discovery.json` cursor stays server-side.
+viewers. Chat reuses that verified result for five minutes. If an automatic
+YouTube link is missing or fails its live check, the player can check the other
+candidates without changing video or overriding a saved selection.
+The `youtube-discovery.json` cursor and rolling public profiles stay server-side.
 
 Home also reads Twitch social links in the stream directory request. A direct
 Kick link can connect different logins. For unresolved same-login overlaps,
 Home checks the Kick profile after showing the directory and requires the same
 published YouTube identity on both profiles. No name-only merges are allowed.
 
-Every 30 minutes, `generate.mjs` checks the curated catalog and rotates through
-whole creators, up to 120 channels total. It uses `channels.list` for profiles,
+On a 30-minute schedule, `tools/creator-directory/popular.mjs` samples global
+and English Twitch streams, the top 12 Twitch categories, the first 100 Kick
+streams and YouTube's public Live page. It retains public Twitch profile links
+for 30 days and resolves up to 24 YouTube handles per run. A failed ranking
+can reuse yesterday's sample for up to 24 hours. Rankings are not proof.
+
+`generate.mjs` checks the curated catalog first, then spends up to two thirds
+of the remaining slots on ranked candidates, interleaving all three providers.
+The remaining slots rotate through whole creators, up to 120 channels total.
+It uses `channels.list` for profiles,
 `playlistItems.list` for five recent uploads per channel, and `videos.list`
 in batches of 50. A candidate needs its own live or recently ended broadcast
 and a link back to one matching Twitch account in the YouTube channel or
-broadcast description. A Kick match also requires a single matching Kick link;
+broadcast description. Kick links can come from a unique Twitch profile link,
+a same-login overlap with a shared YouTube account, or a directory match
+corroborated by a single Kick link in YouTube descriptions.
 `Strozz/Resources/KickAliases.json` reserves manually verified pairs.
 Multiple qualifying channels are left unresolved.
-Learned links expire after 30 days without broadcast evidence. Only curated
-channels contribute to the live snapshot; a replay never counts as live.
+Learned YouTube links expire after 30 days without broadcast evidence. Only
+freshly checked curated or verified priority channels contribute to the live snapshot.
 Missing directory entries, private broadcasts and infrequent streams can be missed.
 
-The job caps all YouTube requests at 160 one-unit calls per run (7,680 for
+The job caps YouTube Data API requests at 160 one-unit calls per run (7,680 for
 48 runs, against the default 10,000 daily quota). Manual runs share that quota.
 There is no paid directory, model inference or per-device API key.
 
@@ -59,10 +72,9 @@ There is no paid directory, model inference or per-device API key.
 2. Add it as a repo secret named **`YOUTUBE_API_KEY`**.
 3. Populate `channels.json` with dual-platform streamers (see the `_comment`).
 4. The workflows use the existing `data` branch. Only `main` publishes.
-   Dispatch **Refresh YouTube live snapshot** on a feature branch to try both
-   generators without publishing. A missing key or failed refresh leaves
-   published files intact. Before the first directory import, the snapshot
-   uses just the curated catalog.
+   Dispatch **Refresh YouTube live snapshot** on a feature branch to collect a
+   `creator-preview` artifact without publishing. A missing key or failed refresh
+   leaves published files intact.
 
 Run offline checks with Node 22:
 

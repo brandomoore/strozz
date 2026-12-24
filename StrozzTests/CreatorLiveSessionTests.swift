@@ -12,6 +12,45 @@ final class CreatorLiveSessionTests: XCTestCase {
   private let kick = PlatformLiveTarget(platform: .kick, channel: "creator-kick")
   private let youtube = PlatformLiveTarget(platform: .youtube, channel: "@creator-video")
 
+  func testAutomaticChatFallsBackOnlyWhenCatalogChannelIsNotLive() async throws {
+    for initial in [nil, "@offline", "@live"] as [String?] {
+      var attempts = 0
+      let session = CreatorLiveSession(resolve: { root in
+        var result = CreatorLiveSources(root: root)
+        result.youtube = initial
+        return result
+      }, loadTwitch: { _ in .live(10) }, loadYouTube: { $0 == "@offline" ? .offline : .live(20) },
+      discoverYouTube: { login, previous in
+        XCTAssertEqual(login, "creator")
+        XCTAssertEqual(previous, initial)
+        attempts += 1
+        return "@verified"
+      }, defaults: nil)
+      defer { session.stop() }
+      session.start(twitch)
+      try await eventually { session.viewerCounts.contains { $0.platform == .youtube } }
+      XCTAssertEqual(session.chat.youtubeChannelOrURL, initial == "@live" ? "@live" : "@verified")
+      XCTAssertEqual(attempts, initial == "@live" ? 0 : 1)
+      XCTAssertEqual(session.videoTarget, twitch)
+    }
+  }
+
+  func testManualUnlinkWinsOverInFlightChatDiscovery() async throws {
+    var pending: CheckedContinuation<String?, Never>?
+    let session = CreatorLiveSession(resolve: { CreatorLiveSources(root: $0) },
+      loadTwitch: { _ in .live(10) }, discoverYouTube: { _, _ in
+        await withCheckedContinuation { pending = $0 }
+      }, defaults: nil)
+    defer { session.stop() }
+    session.start(twitch)
+    try await eventually { pending != nil }
+    session.updateLinks([twitch])
+    pending?.resume(returning: "@late")
+    await Task.yield()
+    XCTAssertNil(session.sources?.youtube)
+    XCTAssertFalse(session.chat.youtubeMergeEnabled)
+  }
+
   func testGlobalPlatformChoiceReconfiguresChatAndCountsWithoutErasingLinks() async throws {
     let preferences = StreamPlatformPreferences.shared
     let previous = preferences.selection
@@ -639,7 +678,7 @@ final class CreatorLiveSessionTests: XCTestCase {
     CreatorLiveSession(resolve: resolve, loadTwitch: loadTwitch, loadKick: { slug in
       KickChannel(slug: slug, displayName: slug, title: "Live", category: "",
         viewerCount: 42, isLive: true, chatroomID: nil, imageURL: nil)
-    }, loadYouTube: { _ in .live(13) }, now: now, defaults: defaults)
+    }, loadYouTube: { _ in .live(13) }, discoverYouTube: { _, _ in nil }, now: now, defaults: defaults)
   }
 
   #if os(tvOS)
