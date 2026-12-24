@@ -53,7 +53,7 @@ function isLive(video, now) {
     && Date.parse(details?.actualStartTime) <= now;
 }
 
-export async function generate(catalog, directory, previous, now, load = api, backfill = false) {
+export async function generate(catalog, directory, previous, now, load = api, backfill = false, end = "") {
   const channelLimit = backfill ? 4500 : 120;
   const requestLimit = backfill ? 5500 : 160;
   const videosPerChannel = backfill ? 10 : 5;
@@ -105,7 +105,9 @@ export async function generate(catalog, directory, previous, now, load = api, ba
   }
 
   // Leave at least a third of the remaining budget for the long tail.
-  const byLogin = new Map(eligible.map(row => [row.login, row]));
+  if (end && (!backfill || !/^[a-z0-9_]{1,25}$/.test(end))) throw new Error("Invalid backfill boundary");
+  const queue = end ? eligible.filter(row => row.login <= end) : eligible;
+  const byLogin = new Map(queue.map(row => [row.login, row]));
   const batch = [];
   const ids = [...reserved];
   const largestGroup = eligible.reduce((max, row) => Math.max(max, row.ids.length), 0);
@@ -118,9 +120,9 @@ export async function generate(catalog, directory, previous, now, load = api, ba
     byLogin.delete(login);
   }
   const priorityIDs = new Set(ids);
-  const start = Math.max(0, eligible.findIndex(entry => entry.login > (previous.through ?? "")));
+  const start = backfill ? 0 : Math.max(0, queue.findIndex(entry => entry.login > (previous.through ?? "")));
   let through = "";
-  for (const entry of eligible.slice(start)) {
+  for (const entry of queue.slice(start)) {
     if (!byLogin.has(entry.login)) continue;
     if (ids.length + entry.ids.length > limit) break;
     ids.push(...entry.ids);
@@ -140,7 +142,7 @@ export async function generate(catalog, directory, previous, now, load = api, ba
     }
   }
   await Promise.all(Array.from({ length: backfill ? 5 : 1 }, loadUploads));
-  if (backfill) console.log(`Checked ${batch.length} of ${eligible.length} eligible creators, ${uploads.size} playlists including curated channels`);
+  if (backfill) console.log(`Checked ${batch.length} of ${queue.length} eligible creators, ${uploads.size} playlists including curated channels`);
   const details = await batched(request, "videos", "snippet,liveStreamingDetails", [...new Set([...uploads.values()].flat())]);
   const videos = id => uploads.get(id).map(key => details.get(key)).filter(v => v?.snippet?.channelId === id);
   for (const { login, ids, kick } of batch) {
@@ -212,12 +214,17 @@ async function main() {
   const weekly = process.env.CREATOR_DIRECTORY_INPUT
     ? await read(process.env.CREATOR_DIRECTORY_INPUT) : { youtube: [] };
   const previous = process.env.DISCOVERY_INPUT ? await read(process.env.DISCOVERY_INPUT) : {};
+  if (!previous.popular) {
+    const seed = await read("tools/creator-directory/verified-seed.json");
+    previous.confirmed = { ...seed, ...previous.confirmed };
+  }
   if (process.env.CREATOR_DIRECTORY_INPUT && !weekly.youtube.length) throw new Error("Empty creator directory");
   const now = Date.now();
   const popular = await collect(previous.popular ?? await read("tools/creator-directory/profile-seed.json"), now);
   const directory = prioritize(weekly, popular);
   const backfill = process.env.CREATOR_BACKFILL === "true";
-  const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, now, api, backfill);
+  const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, now, api, backfill,
+    process.env.BACKFILL_THROUGH);
   state.popular = popular;
   console.log(`${popular.profiles.length} recent Twitch profiles, ${directory.priority.length} ranked candidates`);
   const seed = await read("Strozz/Resources/KickAliases.json");

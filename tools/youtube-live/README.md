@@ -76,6 +76,11 @@ that quota. Only select **backfill** on a manual dispatch with enough headroom:
 it checks up to 4,500 channels, ten uploads each, with a 5,500-call ceiling
 including retries. This replaces, rather than supplements, that run's normal
 batch. A preview produces the same artifacts but does not update `data`.
+Backfill starts at the beginning regardless of the rotation cursor. Set
+`through` to stop after a specific Twitch login. Unchecked entries retain
+their existing expiry. `verified-seed.json` contains only the `confirmed`
+object from the initial verification preview. It bootstraps the first rolling
+state and is subject to the same ownership and 30-day expiry checks.
 
 For a wider local profile seed, add `--wide` to the command above. It samples
 30 streams in each of the top 30 Twitch categories, resolves up to 350 handles

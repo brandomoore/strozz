@@ -16,6 +16,9 @@ on:
         description: Verify up to 4,500 channels once (up to 5,500 quota units)
         type: boolean
         default: false
+      through:
+        description: Optional last Twitch login for a partial backfill
+        type: string
 
 permissions:
   contents: write # push the regenerated files to the `data` branch
@@ -61,6 +64,7 @@ jobs:
       - name: Generate snapshot
         env:
           CREATOR_BACKFILL: ${{ inputs.backfill }}
+          BACKFILL_THROUGH: ${{ inputs.through }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           KICK_ALIASES_OUTPUT: ${{ runner.temp }}/kick-aliases.json
           YOUTUBE_LIVE_OUTPUT: ${{ runner.temp }}/youtube-live.json

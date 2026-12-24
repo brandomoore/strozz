@@ -120,7 +120,7 @@ test("manual backfill covers the full directory once and carries verified links 
   const directory = { youtube, priority: ["user10000", "user10002"] };
   const load = mockAPI([live(3900, "https://twitch.tv/user13899")]);
   const seen = new Set();
-  const result = await generate(curated, directory, {}, now, async (path, params) => {
+  const result = await generate(curated, directory, { through: "user10500" }, now, async (path, params) => {
     if (path === "playlistItems") {
       assert.equal(params.maxResults, "10");
       assert.ok(!seen.has(params.playlistId));
@@ -134,6 +134,9 @@ test("manual backfill covers the full directory once and carries verified links 
   const next = await generate(curated, directory, result.state, now + 1000, load);
   assert.equal(next.aliases.map.user13899, channel(3900));
   assert.ok(next.requests <= 160);
+  const partial = await generate(curated, directory, result.state, now, load, true, "user10001");
+  assert.equal(partial.state.through, "user10001");
+  assert.equal(partial.aliases.map.user13899, channel(3900));
 });
 
 test("catalog failures do not become successful empty downloads", async () => {
