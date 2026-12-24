@@ -45,6 +45,15 @@ streams and YouTube's public Live page. It retains public Twitch profile links
 for 30 days and resolves up to 24 YouTube handles per run. A failed ranking
 can reuse yesterday's sample for up to 24 hours. Rankings are not proof.
 
+Some hosted runs receive rankings but no profile links. Bootstrap the first run
+with `profile-seed.json`, a sample of public links only, subject to the same
+expiry and verification rules. Later runs use the rolling discovery state.
+To regenerate the seed from a current weekly directory:
+
+```sh
+CREATOR_DIRECTORY_INPUT=creator-directory.json POPULAR_OUTPUT=tools/creator-directory/profile-seed.json node tools/creator-directory/popular.mjs
+```
+
 `generate.mjs` checks the curated catalog first, then spends up to two thirds
 of the remaining slots on ranked candidates, interleaving all three providers.
 The remaining slots rotate through whole creators, up to 120 channels total.

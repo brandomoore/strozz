@@ -198,7 +198,7 @@ async function main() {
   const previous = process.env.DISCOVERY_INPUT ? await read(process.env.DISCOVERY_INPUT) : {};
   if (process.env.CREATOR_DIRECTORY_INPUT && !weekly.youtube.length) throw new Error("Empty creator directory");
   const now = Date.now();
-  const popular = await collect(previous.popular ?? {}, now);
+  const popular = await collect(previous.popular ?? await read("tools/creator-directory/profile-seed.json"), now);
   const directory = prioritize(weekly, popular);
   const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, now);
   state.popular = popular;

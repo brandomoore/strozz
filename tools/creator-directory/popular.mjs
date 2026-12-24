@@ -205,6 +205,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const directory = JSON.parse(await readFile(process.env.CREATOR_DIRECTORY_INPUT, "utf8"));
   const popular = await collect({}, Date.now());
   const { priority, direct, youtube } = prioritize(directory, popular);
-  await writeFile(process.env.POPULAR_OUTPUT, JSON.stringify(popular));
+  if (!popular.profiles.length) throw new Error("No published profiles to seed");
+  const profiles = popular.profiles.map(({ login, kick, youtube, at }) => ({ login, kick, youtube, at }));
+  const lines = rows => rows.map(row => `    ${JSON.stringify(row)}`).join(",\n");
+  await writeFile(process.env.POPULAR_OUTPUT,
+    `{\n  "profiles": [\n${lines(profiles)}\n  ],\n  "handles": [\n${lines(popular.handles)}\n  ]\n}\n`);
   console.log(`Twitch ${popular.twitch?.rows.length}, Kick ${popular.kick?.rows.length}, YouTube ${popular.youtube?.rows.length}, ${youtube.length} candidates, ${priority.length} prioritized, ${Object.keys(direct).length} direct Kick links`);
 }
