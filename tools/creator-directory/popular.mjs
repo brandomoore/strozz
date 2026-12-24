@@ -29,6 +29,14 @@ export function socials(urls) {
   return { kick: kick.size === 1 ? [...kick][0] : null, youtube: [...youtube].sort() };
 }
 
+async function twitchQuery(query, variables = {}) {
+  const response = await request("https://gql.twitch.tv/gql", {
+    method: "POST", headers: { "Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko", "Content-Type": "application/json" },
+    body: JSON.stringify({ query, variables }),
+  });
+  return (await response.json()).data;
+}
+
 async function twitch() {
   const fields = "edges { node { viewersCount broadcaster { login channel { socialMedias { url } } } } }";
   const query = `{
@@ -38,10 +46,7 @@ async function twitch() {
       streams(first:15, sort:VIEWER_COUNT) { ${fields} }
     } } }
   }`;
-  const { data } = await (await request("https://gql.twitch.tv/gql", {
-    method: "POST", headers: { "Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko", "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
-  })).json();
+  const data = await twitchQuery(query);
   const rows = new Map();
   for (const list of [data?.streams, data?.english, ...(data?.games?.edges ?? []).map(e => e.node?.streams)]) {
     for (const { node } of list?.edges ?? []) {
@@ -49,6 +54,23 @@ async function twitch() {
       if (!login || !loginPattern.test(login) || rows.has(login)) continue;
       const urls = (node.broadcaster.channel?.socialMedias ?? []).map(link => link?.url);
       rows.set(login, { login, viewers: node.viewersCount ?? 0, ...socials(urls) });
+    }
+  }
+  if (rows.size && ![...rows.values()].some(row => row.kick || row.youtube.length)) {
+    const logins = [...rows.keys()];
+    const query = `query Profiles($logins:[String!]!) {
+      users(logins:$logins) { login channel { socialMedias { url } } }
+    }`;
+    for (let i = 0; i < logins.length; i += 30) {
+      try {
+        const profiles = await twitchQuery(query, { logins: logins.slice(i, i + 30) });
+        for (const user of profiles?.users ?? []) {
+          const row = rows.get(user?.login?.toLowerCase());
+          if (row) Object.assign(row, socials((user.channel?.socialMedias ?? []).map(link => link?.url)));
+        }
+      } catch (error) {
+        console.warn(`Skipping Twitch profile batch: ${error.message}`);
+      }
     }
   }
   return [...rows.values()].sort((a, b) => b.viewers - a.viewers);
@@ -102,7 +124,9 @@ export async function collect(previous, now, sources = { twitch, kick, youtube, 
   const profiles = new Map((previous.profiles ?? []).filter(row => row.at > now - maxAge).map(row => [row.login, row]));
   const handles = new Map((previous.handles ?? []).filter(row => row.at > now - 7 * 86400_000).map(row => [row.handle, row]));
   if (result.twitch?.at === now) {
-    for (const row of result.twitch.rows) profiles.set(row.login, { ...row, at: now });
+    const linked = result.twitch.rows.filter(row => row.kick || row.youtube.length);
+    if (!linked.length) console.warn("Twitch returned rankings without profile links; keeping prior evidence");
+    for (const row of linked) profiles.set(row.login, { ...row, at: now });
   }
   for (const slug of (result.kick?.rows ?? []).filter(slug => {
     const profile = profiles.get(slug);

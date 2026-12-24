@@ -30,10 +30,13 @@ test("rankings prioritize candidates, not aliases; conflicting owners and name-o
   assert.deepEqual(result.priority, ["zulu", "beta", "same", "alpha"]);
   assert.deepEqual({ ...result.direct }, { zulu: "zulu" });
   assert.deepEqual(result.youtube.map(row => row.login), ["alpha", "beta", "same", "zulu"]);
-  const later = await collect(popular, now + 31 * 86400_000, {
-    twitch: async () => [{ login: "new", youtube: [] }],
+  const sparse = {
+    twitch: async () => [{ login: "zulu", youtube: [] }],
     kick: async () => ["new"], youtube: async () => [id(6)],
-  });
-  assert.deepEqual(later.profiles.map(row => row.login), ["new"]);
+  };
+  const retry = await collect(popular, now + 86400_000, sparse);
+  assert.equal(retry.profiles.find(row => row.login === "zulu").at, now);
+  const later = await collect(retry, now + 31 * 86400_000, sparse);
+  assert.equal(later.profiles.length, 0);
   assert.equal(later.handles.length, 0);
 });
