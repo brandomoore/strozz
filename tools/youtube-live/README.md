@@ -25,7 +25,16 @@ precedence over automatic discovery.
 Weekly, `tools/creator-directory/generate.mjs` joins CC0 account identifiers from
 [Wikidata](https://www.wikidata.org/) by item, not by similar names.
 The job rejects conflicting owners. `creator-directory.json` contains candidates,
-not verified links. The apps never fetch it or the `youtube-discovery.json` cursor.
+not verified links. The apps download this public file independently of Home's
+first load. For visible Twitch cards without a known link, they can check up to
+four candidate channels per creator. Only one live player with the expected
+channel ID and an unambiguous Twitch backlink in its own description can add
+viewers. The `youtube-discovery.json` cursor stays server-side.
+
+Home also reads Twitch social links in the stream directory request. A direct
+Kick link can connect different logins. For unresolved same-login overlaps,
+Home checks the Kick profile after showing the directory and requires the same
+published YouTube identity on both profiles. No name-only merges are allowed.
 
 Every 30 minutes, `generate.mjs` checks the curated catalog and rotates through
 whole creators, up to 120 channels total. It uses `channels.list` for profiles,

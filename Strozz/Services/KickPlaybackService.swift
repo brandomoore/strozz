@@ -269,7 +269,10 @@ enum KickPlaybackService {
       let formatter = ISO8601DateFormatter()
       channel.startedAt = formatter.date(from: raw.contains("T") ? raw : raw.replacingOccurrences(of: " ", with: "T") + "Z")
     }
-    channel.youtubeTarget = payload.user?.youtube.flatMap(CreatorSourceResolver.youtubeTarget)
+    if let raw = payload.user?.youtube?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+      channel.youtubeTarget = CreatorSourceResolver.youtubeTarget(raw)
+        ?? CreatorSourceResolver.youtubeTarget("@\(raw)")
+    }
     channel.thumbnailURL = payload.livestream?.thumbnail?.url
     return Document(channel: channel, playbackURL: playbackURL)
   }

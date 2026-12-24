@@ -253,9 +253,45 @@ final class BrowseService {
         }
     }
 
+    // The directory omits Kick socials. Check only unresolved overlaps after
+    // publishing the first page; a matching login alone is never proof.
+    func enrichMatchingKickProfiles() async -> Bool {
+        let selection = StreamPlatformPreferences.shared.selection
+        guard selection == .both else { return false }
+        let requestID = streamsRequestID
+        let targets = Set(twitchStreams.filter { $0.youtubeTarget != nil && $0.kickTarget == nil }.map(\.channelKey))
+        let candidates = categoryStreams.filter { $0.platform == .kick && targets.contains($0.login.lowercased()) }
+        guard !candidates.isEmpty else { return false }
+        var profiles: [String: String] = [:]
+        _ = await KickBrowseService.searchDetails(for: candidates, load: loadData) { channel in
+            profiles[channel.slug] = channel.youtubeTarget
+        }
+        guard !Task.isCancelled, requestID == streamsRequestID,
+              selection == StreamPlatformPreferences.shared.selection, !profiles.isEmpty else { return false }
+        for index in kickStreams.indices {
+            if let target = profiles[kickStreams[index].login.lowercased()] {
+                kickStreams[index].youtubeTarget = target
+            }
+        }
+        categoryStreams = mergedStreams()
+        return true
+    }
+
     private func mergedStreams() -> [FollowedChannel] {
-        KickUnifiedFeed.mergeDirectory(twitch: twitchStreams, kick: kickStreams,
-                                       links: creatorLinks ?? KickUnifiedFeed.confirmedLinks(for: twitchStreams))
+        let links = creatorLinks ?? KickUnifiedFeed.confirmedLinks(for: twitchStreams)
+        let reserved = Set(links.values)
+        let saved = CreatorLiveSession.SavedLinks()
+        var resolved = links
+        let kickBySlug = Dictionary(kickStreams.map { ($0.login.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        for channel in twitchStreams where links[channel.channelKey] == nil {
+            guard saved.sources(for: .init(platform: .twitch, channel: channel.channelKey)) == nil else { continue }
+            var slug = channel.kickTarget
+            if slug == nil, let youtube = channel.youtubeTarget, kickBySlug[channel.channelKey]?.youtubeTarget == youtube {
+                slug = channel.channelKey
+            }
+            if let slug, !reserved.contains(slug) { resolved[channel.channelKey] = slug }
+        }
+        return KickUnifiedFeed.mergeDirectory(twitch: twitchStreams, kick: kickStreams, links: resolved)
     }
 
     private func capture<Value>(_ operation: @MainActor () async throws -> Value) async -> Result<Value, Error> {
@@ -371,6 +407,7 @@ final class BrowseService {
             let broadcaster: Broadcaster?
 
             struct Broadcaster: Decodable {
+                let channel: DirectorySocials?
                 let login: String?
                 let displayName: String?
                 let profileImageURL: String?
@@ -409,9 +446,10 @@ final class BrowseService {
                       isEncrypted
                       previewImageURL(width: 640, height: 360)
                       broadcaster {
+                        channel { socialMedias { url } }
                         login
                         displayName
-                                                profileImageURL(width: 70)
+                        profileImageURL(width: 70)
                       }
                     }
                   }
@@ -438,7 +476,7 @@ final class BrowseService {
             let previewURL = node.previewImageURL.flatMap { URL(string: $0) }
             let profileURL = broadcaster.profileImageURL.flatMap { URL(string: $0) }
 
-            return FollowedChannel(
+            var channel = FollowedChannel(
                 id: streamID,
                 login: login,
                 displayName: displayName,
@@ -451,6 +489,8 @@ final class BrowseService {
                 isMature: node.isMature ?? false,
                 isEncrypted: node.isEncrypted == true
             )
+            broadcaster.channel?.apply(to: &channel)
+            return channel
         }
     }
 

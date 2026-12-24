@@ -16,6 +16,7 @@ struct FollowedChannel: Identifiable, Hashable, Sendable {
     var platform: LivePlatform = .twitch
     var language: String? = nil
     var kick: KickChannel?
+    var kickTarget: String?
 
     /// The same streamer's live YouTube presence, when they're a dual-platform
     /// streamer who is currently also live on YouTube. `nil` means "no known

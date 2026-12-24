@@ -41,7 +41,7 @@ async function batched(request, path, part, ids) {
 
 function creatorLinks(descriptions) {
   const twitch = new Set(), kick = new Set();
-  const urls = descriptions.join("\n").matchAll(/(?:^|[\s([])(?:https?:\/\/)?(?:www\.)?(twitch\.tv|kick\.com)\/([\w-]+)\/?(?=[?#\s)\]]|$)/gi);
+  const urls = descriptions.join("\n").matchAll(/(?:^|[\s([])(?:https?:\/\/)?(?:www\.|subs\.(?=twitch\.tv))?(twitch\.tv|kick\.com)\/([\w-]+)\/?(?=[?#\s)\]]|$)/gi);
   for (const [, host, name] of urls) {
     (host.toLowerCase() === "twitch.tv" ? twitch : kick).add(name.toLowerCase());
   }

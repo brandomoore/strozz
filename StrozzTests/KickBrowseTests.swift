@@ -361,6 +361,55 @@ final class KickBrowseTests: XCTestCase {
     XCTAssertNotNil(service.categoryStreams.last?.thumbnailURL)
   }
 
+  func testDirectoryDiscoversDifferentHandlesAndRejectsCompetingClaimsWithoutAliases() async throws {
+    let kick = directory(slugs: ["other-handle", "shared"])
+    let twitch = Data(#"""
+      {"data":{"streams":{"edges":[
+        {"node":{"broadcaster":{"login":"newcreator","channel":{"socialMedias":[
+          {"url":"https://kick.com/Other-Handle"},{"url":"https://youtube.com/@NewLive"}]}}}},
+        {"node":{"broadcaster":{"login":"first","channel":{"socialMedias":[{"url":"https://kick.com/shared"}]}}}},
+        {"node":{"broadcaster":{"login":"second","channel":{"socialMedias":[{"url":"https://kick.com/shared"}]}}}}
+      ]}}}
+      """#.utf8)
+    let service = BrowseService(creatorLinks: [:]) { request in
+      if request.url?.host == "web.kick.com" { return Self.response(request, data: kick) }
+      XCTAssertTrue(String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("socialMedias"))
+      return Self.response(request, data: twitch)
+    }
+    await service.loadStreams(filter: .all)
+    let creator = try XCTUnwrap(service.categoryStreams.first)
+    XCTAssertEqual(creator.kick?.slug, "other-handle")
+    XCTAssertEqual(Set(service.categoryStreams.map(\.channelKey)), ["newcreator", "first", "second", "kick:shared"])
+    let viewers = YouTubeConcurrentViewersService(kick: KickDiscoveryService(follows: KickFollowingStore()))
+    XCTAssertEqual(viewers.target(for: creator), .channel("@newlive"))
+  }
+
+  func testUncataloguedHomeOverlapNeedsMatchingPublishedYouTubeIdentity() async {
+    let kick = directory(slugs: ["example", "unrelated"])
+    let twitch = Data(#"""
+      {"data":{"streams":{"edges":[
+        {"node":{"viewersCount":50,"broadcaster":{"login":"example","channel":{"socialMedias":[{"url":"https://youtube.com/@MyShow"}]}}}},
+        {"node":{"broadcaster":{"login":"unrelated","channel":{"socialMedias":[{"url":"https://youtube.com/@Another"}]}}}}
+      ]}}}
+      """#.utf8)
+    let home = RecommendationsService(creatorLinks: [:]) { request in
+      if request.url?.host == "web.kick.com" { return Self.response(request, data: kick) }
+      if request.url?.host == "kick.com" {
+        if request.url?.path.contains("/channels/") == true {
+          let slug = request.url!.lastPathComponent
+          return Self.response(request, data: Data(#"{"slug":"\#(slug)","user":{"youtube":"myshow"},"livestream":{}}"#.utf8))
+        }
+        return Self.response(request, data: Data(#"{"current_page":1,"data":[],"next_page_url":null}"#.utf8))
+      }
+      return Self.response(request, data: String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("TopGames")
+        ? Data(#"{"data":{"games":{"edges":[]}}}"#.utf8) : twitch)
+    }
+    await home.refresh()
+    XCTAssertEqual(Set(home.channels.map(\.channelKey)), ["example", "unrelated", "kick:unrelated"])
+    XCTAssertEqual(home.channels.first?.combinedViewerCount, 150)
+    XCTAssertEqual(home.channels.first?.kick?.slug, "example")
+  }
+
   func testUnconfirmedSameNameAndAmbiguousCreatorLinksRemainSeparate() async {
     let kick = directory(slugs: ["same"])
     let twitch = twitchDirectory(logins: ["same", "another"])

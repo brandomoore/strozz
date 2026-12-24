@@ -238,6 +238,10 @@ final class KickDiscoveryService {
 
   func mergedRecommendations(_ twitch: [FollowedChannel], blocked: Set<String> = [],
                              includeNew: Bool = true) -> [FollowedChannel] {
+    var links = self.links
+    for channel in twitch where channel.platform == .twitch {
+      if let slug = channel.kick?.slug { links[channel.channelKey] = slug }
+    }
     let counterparts = Set(twitch.compactMap { links[$0.login.lowercased()] })
     let candidates = (includeNew ? recommended : recommended + directory)
       .filter { $0.isLive && (includeNew || counterparts.contains($0.slug)) }

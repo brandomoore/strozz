@@ -168,7 +168,11 @@ before playback. Home's **Top streams** ranks merged cards by the same combined
 viewer count shown on each card. Confirmed YouTube viewers can change the order
 as counts arrive, without delaying the initial list. On Apple TV, the order
 stays steady while the row has focus. An unavailable count is not
-shown as zero. Matching usernames alone never merge accounts.
+shown as zero. Top streams can discover links from public Twitch profiles,
+matching YouTube accounts published on both Twitch and Kick, and live YouTube
+broadcasts that link back to the creator. Matching usernames alone never merge
+accounts. Missing or conflicting evidence can leave streams separate.
+
 Personalized recommendations include live Kick candidates
 from matching categories, using followed categories and device-local watch
 history. History and feedback use provider-qualified identities; an unrelated

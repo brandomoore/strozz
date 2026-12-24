@@ -47,6 +47,25 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
     }
   }
 
+  func testDirectoryCandidateRequiresOwnedLivePlayerAndUnambiguousTwitchBacklink() async throws {
+    let id = "UCabcdefghijklmnopqrstuv"
+    let data = Data(#"{"youtube":[{"login":"newcreator","ids":["\#(id)"]}]}"#.utf8)
+    let directory = try await YouTubeConcurrentViewersService.directory(data)
+    let candidate = try XCTUnwrap(directory["newcreator"]?.first)
+    func video(_ description: String, owner: String = id) throws -> String {
+      let html = #"""
+        var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","channelId":"\#(owner)","isLive":true,"shortDescription":"\#(description)"}};
+        """#
+      return try AltSourceService.liveVideoID(in: html, finalURL: nil, expectedChannel: candidate, requiringTwitch: "newcreator")
+    }
+    XCTAssertEqual(try video("Watch https://www.twitch.tv/NewCreator/"), "abcdefghijk")
+    XCTAssertEqual(try video("Subscribe: https://subs.twitch.tv/NewCreator"), "abcdefghijk")
+    XCTAssertThrowsError(try video("twitch.tv/newcreator", owner: "UCdifferent"))
+    XCTAssertThrowsError(try video("https://not-twitch.tv/newcreator"))
+    XCTAssertThrowsError(try video("twitch.tv/newcreator twitch.tv/guest"))
+    XCTAssertThrowsError(try video("twitch.tv/newcreator2"))
+  }
+
   private var bootstrapHTML: String {
     #"""
       {"continuation":"unrelated","INNERTUBE_API_KEY":"test\u0026key",

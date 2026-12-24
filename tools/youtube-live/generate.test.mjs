@@ -46,6 +46,15 @@ test("a directory row needs a creator cross-link and a broadcast owned by the ch
   assert.deepEqual(kickAliases({ creator: "saved" }, { youtube }, state), { creator: "saved" });
 });
 
+test("subscription links identify a Twitch owner but unrelated subdomains do not", async () => {
+  const youtube = [candidate("creator", 1), candidate("other", 2)];
+  const { aliases } = await generate(curated, { youtube }, {}, now, mockAPI([
+    live(1, "Subscribe: https://subs.twitch.tv/Creator"),
+    live(2, "https://unrelated.twitch.tv/other"),
+  ]));
+  assert.deepEqual(aliases.map, { manual: channel(0), creator: channel(1) });
+});
+
 test("recent ended streams establish identity, not live status; ambiguous or expired links disappear", async () => {
   const youtube = [{ login: "dual", ids: [channel(1), channel(2)] },
     candidate("expired", 3), candidate("recent", 4), candidate("future", 5)];

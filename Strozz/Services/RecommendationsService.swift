@@ -1,6 +1,20 @@
 import Foundation
 import Observation
 
+struct DirectorySocials: Decodable {
+    struct Link: Decodable { let url: String? }
+    let socialMedias: [Link]?
+
+    func apply(to channel: inout FollowedChannel) {
+        let urls = socialMedias?.compactMap(\.url) ?? []
+        let kick = Set(urls.compactMap(CreatorSourceResolver.kickTarget))
+        let youtube = Set(urls.compactMap(CreatorSourceResolver.youtubeTarget))
+        if kick.count == 1 { channel.kickTarget = kick.first }
+        if kick.count > 1 { return }
+        if youtube.count == 1 { channel.youtubeTarget = youtube.first }
+    }
+}
+
 /// Anonymous live discovery for Home, sharing Browse's provider handling and
 /// confirmed creator identities rather than maintaining a Twitch-only pool.
 @MainActor
@@ -57,6 +71,10 @@ final class RecommendationsService {
         channels = KickUnifiedFeed.sortedByViewers(browse.categoryStreams)
         loadedSelection = selection
         avatarPrewarmer.prewarm(channels)
+        if await browse.enrichMatchingKickProfiles(), refreshID == request,
+           !Task.isCancelled, StreamPlatformPreferences.shared.selection == selection {
+            channels = KickUnifiedFeed.sortedByViewers(browse.categoryStreams)
+        }
         await games
         guard !Task.isCancelled, refreshID == request,
               StreamPlatformPreferences.shared.selection == selection else { return }
@@ -86,6 +104,7 @@ final class RecommendationsService {
             let game: Game?
 
             struct Broadcaster: Decodable {
+                let channel: DirectorySocials?
                 let login: String?
                 let displayName: String?
                 let profileImageURL: String?
@@ -121,6 +140,7 @@ final class RecommendationsService {
                     isEncrypted
                     previewImageURL(width: 640, height: 360)
                     broadcaster {
+                      channel { socialMedias { url } }
                       login
                       displayName
                       profileImageURL(width: 70)
@@ -156,7 +176,7 @@ final class RecommendationsService {
             let previewURL = node.previewImageURL.flatMap { URL(string: $0) }
             let profileURL = broadcaster.profileImageURL.flatMap { URL(string: $0) }
 
-            return FollowedChannel(
+            var channel = FollowedChannel(
                 id: streamID,
                 login: login,
                 displayName: displayName,
@@ -169,6 +189,8 @@ final class RecommendationsService {
                 isMature: node.isMature ?? false,
                 isEncrypted: node.isEncrypted == true
             )
+            broadcaster.channel?.apply(to: &channel)
+            return channel
         }
     }
 

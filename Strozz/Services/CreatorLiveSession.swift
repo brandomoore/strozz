@@ -113,7 +113,7 @@ enum CreatorSourceResolver {
     return match
   }
 
-  static func kickTarget(_ input: String) -> String? {
+  nonisolated static func kickTarget(_ input: String) -> String? {
     guard input.lowercased().contains("kick.com/") else { return nil }
     return try? KickPlaybackService.slug(from: input)
   }

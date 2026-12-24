@@ -84,9 +84,9 @@ enum AltSourceService {
     try await resolveLiveBroadcast(from: input).id
   }
 
-  static func resolveLiveBroadcast(from input: String) async throws -> (id: String, viewers: Int?) {
+  static func resolveLiveBroadcast(from input: String, requiringTwitch login: String? = nil) async throws -> (id: String, viewers: Int?) {
     let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let direct = extractVideoID(from: trimmed) { return (direct, nil) }
+    if login == nil, let direct = extractVideoID(from: trimmed) { return (direct, nil) }
 
     guard !trimmed.isEmpty, let lookup = liveLookupURL(from: trimmed) else {
       throw ResolutionError.invalidTarget
@@ -103,13 +103,14 @@ enum AltSourceService {
     try Task.checkCancellation()
     let html = String(decoding: data, as: UTF8.self)
     let channel = CreatorSourceResolver.youtubeTarget(lookup.absoluteString)
-    let id = try liveVideoID(in: html, finalURL: response.url, expectedChannel: channel)
+    let id = try liveVideoID(in: html, finalURL: response.url, expectedChannel: channel, requiringTwitch: login)
     return (id, channel == nil ? nil : YouTubeConcurrentViewersService.liveViewerCount(in: html))
   }
 
-  static func liveVideoID(in html: String, finalURL: URL?, expectedChannel: String? = nil) throws -> String {
+  static func liveVideoID(in html: String, finalURL: URL?, expectedChannel: String? = nil,
+                          requiringTwitch login: String? = nil) throws -> String {
     let redirect = finalURL.flatMap { extractVideoID(from: $0.absoluteString) }
-    if expectedChannel == nil, let redirect { return redirect }
+    if login == nil, expectedChannel == nil, let redirect { return redirect }
     let response = try initialPlayerResponse(in: html)
     guard response.isLiveNow,
       let id = response.videoDetails?.videoId,
@@ -121,6 +122,13 @@ enum AltSourceService {
     // Directory handles are resolved to case-sensitive channel IDs before publication.
     if let expectedChannel, !expectedChannel.hasPrefix("@"), response.videoDetails?.channelId != expectedChannel {
       throw ResolutionError.videoMismatch
+    }
+    if let login {
+      let description = response.videoDetails?.shortDescription?.lowercased() ?? ""
+      let links = description.matches(of: /(?:^|[\s(\[])(?:https?:\/\/)?(?:(?:www|subs)\.)?twitch\.tv\/([a-z0-9_]{1,25})\/?(?=[?#\s)\]]|$)/)
+      guard expectedChannel?.hasPrefix("UC") == true, Set(links.map { String($0.1) }) == [login] else {
+        throw ResolutionError.videoMismatch
+      }
     }
     return id
   }
@@ -224,6 +232,7 @@ enum AltSourceService {
     struct VideoDetails: Decodable {
       var videoId: String?
       var channelId: String?
+      var shortDescription: String?
       var isLive: Bool?
       var isUpcoming: Bool?
       var isPostLiveDvr: Bool?
