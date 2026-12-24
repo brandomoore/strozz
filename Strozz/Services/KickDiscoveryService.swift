@@ -3,11 +3,12 @@ import Observation
 import OSLog
 
 enum KickUnifiedFeed {
-  static func sortedByViewers(_ channels: [FollowedChannel]) -> [FollowedChannel] {
-    channels.sorted {
-      let first = $0.combinedViewerCount ?? 0, second = $1.combinedViewerCount ?? 0
-      return first == second ? $0.channelKey < $1.channelKey : first > second
-    }
+  static func sortedByViewers(_ channels: [FollowedChannel],
+                              total: (FollowedChannel) -> Int? = { $0.combinedViewerCount }) -> [FollowedChannel] {
+    let counts = channels.map { total($0) ?? 0 }
+    return channels.indices.sorted {
+      counts[$0] == counts[$1] ? channels[$0].channelKey < channels[$1].channelKey : counts[$0] > counts[$1]
+    }.map { channels[$0] }
   }
 
   static func preservingOrder(of original: [FollowedChannel], merged: [FollowedChannel],

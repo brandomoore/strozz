@@ -164,10 +164,11 @@ reconnecting or an app update.
 
 Confirmed Twitch/Kick creator links are merged into one card, with combined
 viewer counts when both streams are live. Cards show the reported live audience
-before playback. A confirmed YouTube simulcast can add its audience later,
-without delaying or reordering the list. An unavailable count is not shown as
-zero. Matching usernames alone never merge accounts. Home's **Top streams**
-includes both global directories, ranked by their reported audience at refresh.
+before playback. Home's **Top streams** ranks merged cards by the same combined
+viewer count shown on each card. Confirmed YouTube viewers can change the order
+as counts arrive, without delaying the initial list. On Apple TV, the order
+stays steady while the row has focus. An unavailable count is not
+shown as zero. Matching usernames alone never merge accounts.
 Personalized recommendations include live Kick candidates
 from matching categories, using followed categories and device-local watch
 history. History and feedback use provider-qualified identities; an unrelated

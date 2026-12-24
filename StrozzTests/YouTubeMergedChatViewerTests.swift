@@ -16,6 +16,8 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
     XCTAssertEqual(ChatService.makeYouTubeLiveLookupURL(from: id),
       URL(string: "https://www.youtube.com/channel/UCrPseYLGpNygVi34QpGNqpA/live"))
     XCTAssertEqual(updated["fuslie"], "UCNewID")
+    XCTAssertEqual(updated["jynxzi"], "UCjiXtODGCCulmhwypZAWSag")
+    XCTAssertEqual(updated["theburntpeanut"], "UCMNEVbszv8ZyvSXoTn3yhpQ")
     XCTAssertEqual(CreatorSourceResolver.uniqueKey(for: id, in: updated, youtube: true), "ludwig")
     // His Twitch profile points to the uploads channel, not the simulcast.
     XCTAssertEqual(CreatorSourceResolver.uniqueKey(for: "UCLldJScHWCtsFlfanYXS8nQ", in: updated, youtube: true),
@@ -156,6 +158,12 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
       isLive: true, chatroomID: nil, imageURL: nil)
     linked.youtubeTarget = "@linked"
     let card = linked.followedChannel
+    let other = FollowedChannel(id: "other", login: "other", displayName: "Other", title: "",
+      gameName: "", viewerCount: 15, thumbnailURL: nil, profileImageURL: nil, isLive: true)
+    func ranked() -> [String] {
+      KickUnifiedFeed.sortedByViewers([card, other], total: service.total(for:)).map(\.channelKey)
+    }
+    XCTAssertEqual(ranked(), ["other", "kick:stream"])
     let target = try XCTUnwrap(service.target(for: card))
     let first = Task { await service.observe(target) }
     let second = Task { await service.observe(target) }
@@ -164,10 +172,11 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
     XCTAssertEqual(service.total(for: card), 7)
     XCTAssertFalse(service.hasYouTubeSimulcast(card))
     let updated = expectation(description: "YouTube badge update")
-    withObservationTracking { _ = service.total(for: card) } onChange: { updated.fulfill() }
+    withObservationTracking { _ = ranked() } onChange: { updated.fulfill() }
     continuation.yield(20)
     await fulfillment(of: [updated], timeout: 2)
     XCTAssertEqual(service.total(for: card), 27)
+    XCTAssertEqual(ranked(), ["kick:stream", "other"])
     XCTAssertTrue(service.hasYouTubeSimulcast(card))
     XCTAssertEqual(card.combinedViewerCount, 7)
     linked.youtubeTarget = nil

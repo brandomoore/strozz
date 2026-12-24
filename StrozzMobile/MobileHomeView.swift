@@ -77,6 +77,7 @@ struct MobileHomeView: View {
   @Environment(TwitchAuthSession.self) private var auth
   @Environment(TwitchAccountSync.self) private var sync
   @Environment(KickDiscoveryService.self) private var kick
+  @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
   @Environment(\.themePalette) private var palette
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -139,10 +140,11 @@ struct MobileHomeView: View {
   private var homeChannels: [FollowedChannel] {
     guard !homeStreamsInitiallyLoading else { return [] }
     let base = personalFeed ? personalChannels
-      : category == nil ? recommendations.channels : KickUnifiedFeed.sortedByViewers(categoryStreams.categoryStreams)
+      : category == nil ? recommendations.channels : categoryStreams.categoryStreams
     let merged = kick.mergedRecommendations(base, includeNew: false)
-    guard let category else { return merged }
-    return merged.filter { category.matches($0.gameName) }
+    let visible = category.map { category in merged.filter { category.matches($0.gameName) } } ?? merged
+    guard !personalFeed else { return visible }
+    return KickUnifiedFeed.sortedByViewers(visible) { viewers?.total(for: $0) ?? $0.combinedViewerCount }
   }
 
   private var homeStreamsInitiallyLoading: Bool {

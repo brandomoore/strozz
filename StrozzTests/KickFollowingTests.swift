@@ -260,6 +260,19 @@ final class KickFollowingTests: XCTestCase {
     XCTAssertEqual(KickAliasService().kickSlug(forTwitchLogin: "XQC"), "xqc")
   }
 
+  func testTopStreamsMergeTheBurntPeanutAcrossAllThreePlatformsBeforeRanking() {
+    var peanut = twitch("theburntpeanut")
+    peanut.youtube = YouTubePresence(channelID: "UCMNEVbszv8ZyvSXoTn3yhpQ", isLive: true,
+      viewerCount: 15, videoID: nil, title: nil)
+    let other = FollowedChannel(id: "other", login: "other", displayName: "Other", title: "",
+      gameName: "", viewerCount: 30, thumbnailURL: nil, profileImageURL: nil, isLive: true)
+    let directory = KickUnifiedFeed.mergeDirectory(twitch: [other, peanut],
+      kick: [kick("theburntpeanut").followedChannel], links: KickAliasService().aliases)
+    let ranked = KickUnifiedFeed.sortedByViewers(directory)
+    XCTAssertEqual(ranked.map(\.channelKey), ["theburntpeanut", "other"])
+    XCTAssertEqual(ranked.first?.combinedViewerCount, 45)
+  }
+
   func testConfirmedSameNameCreatorMergesImmediatelyAndRetainsLiveArtwork() async throws {
     let store = KickFollowingStore(database: KickFollowingTestDatabase(), defaults: defaults())
     var followed = follow("xqc")

@@ -2,8 +2,10 @@
   "_comment": "Shared by both apps and tools/youtube-live/generate.mjs. Verify each mapping belongs to the same creator. Use a lowercase twitchLogin and a case-sensitive youtubeChannelId (UC...) for bundled links. Handle-only entries require the scheduled job to resolve them. See README.md.",
   "channels": [
     { "twitchLogin": "fuslie", "youtubeHandle": "@fuslie", "youtubeChannelId": "UCujyjxsq5FZNVnQro51zKSQ" },
+    { "twitchLogin": "jynxzi", "youtubeHandle": "@Jynxzi", "youtubeChannelId": "UCjiXtODGCCulmhwypZAWSag" },
     { "twitchLogin": "ludwig", "youtubeHandle": "@ludwig", "youtubeChannelId": "UCrPseYLGpNygVi34QpGNqpA" },
     { "twitchLogin": "stableronaldo", "youtubeHandle": "@StableRonaldoLive", "youtubeChannelId": "UCLldJScHWCtsFlfanYXS8nQ" },
+    { "twitchLogin": "theburntpeanut", "youtubeHandle": "@TheBurntPeanut", "youtubeChannelId": "UCMNEVbszv8ZyvSXoTn3yhpQ" },
     { "twitchLogin": "valkyrae", "youtubeHandle": "@Valkyrae", "youtubeChannelId": "UCWxlUwW9BgGISaakjGM37aw" }
   ]
 }
