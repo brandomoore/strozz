@@ -402,7 +402,7 @@ struct MobileStreamArtwork: View {
     Rectangle().fill(palette.cardOpaqueSurface)
     .aspectRatio(16 / 9, contentMode: .fit)
     .overlay {
-      LiveThumbnail(url: thumbnailURL) { image in
+      LiveThumbnail(url: thumbnailURL, liveChannelKey: isLive ? channelKey : nil) { image in
         image.resizable().scaledToFill()
       } placeholder: {
         Icon(glyph: .broadcast, size: 28).foregroundStyle(.secondary)

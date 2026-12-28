@@ -70,6 +70,7 @@ final class MobilePlaybackSession: NSObject, @preconcurrency AVPictureInPictureC
   }
 
   func close() {
+    if let channel { model.captureReturnThumbnail(for: channel) }
     pendingChannel = nil
     finishCurrentPlayback()
   }
@@ -140,6 +141,7 @@ final class MobilePlaybackSession: NSObject, @preconcurrency AVPictureInPictureC
 
   func collapse() {
     guard channel != nil, !finishing else { return }
+    if let channel, isExpanded { model.captureReturnThumbnail(for: channel) }
     isExpanded = false
   }
 

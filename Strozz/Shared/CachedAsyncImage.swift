@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreImage
 import SDWebImage
 import SDWebImageSwiftUI
 import SwiftUI
@@ -125,9 +127,50 @@ enum LiveThumbnailPolicy {
   }
 }
 
+/// The provider's latest preview can lag the video by minutes. Keep just one
+/// downscaled frame in memory, using the player's existing output only on exit.
+@MainActor
+@Observable
+final class PlaybackReturnThumbnail {
+  static let shared = PlaybackReturnThumbnail()
+  private var preview: (key: String, image: CGImage)?
+  @ObservationIgnored private var work: Task<Void, Never>?
+
+  func image(for key: String) -> CGImage? {
+    guard preview?.key == key else { return nil }
+    return preview?.image
+  }
+
+  func capture(key: String, player: AVPlayer, output: AVPlayerItemVideoOutput?) {
+    guard !key.isEmpty, player.timeControlStatus == .playing,
+      let item = player.currentItem, let output, item.outputs.contains(output),
+      let buffer = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil)
+    else { return }
+    let frame = CIImage(cvPixelBuffer: buffer)
+    work?.cancel()
+    preview = nil
+    work = Task { [weak self] in
+      guard let image = await Self.render(frame), !Task.isCancelled, let self else { return }
+      preview = (key, image)
+      work = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        self?.preview = nil
+      }
+    }
+  }
+
+  private nonisolated static func render(_ frame: CIImage) async -> CGImage? {
+    guard !Task.isCancelled, !frame.extent.isEmpty else { return nil }
+    let scale = min(1, 640 / frame.extent.width, 360 / frame.extent.height)
+    let thumbnail = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    return CIContext().createCGImage(thumbnail, from: thumbnail.extent)
+  }
+}
+
 /// Live previews bypass the static artwork cache used by `CachedAsyncImage`.
 struct LiveThumbnail<Content: View, Placeholder: View>: View {
   private let url: URL?
+  private let liveChannelKey: String?
   private let content: (Image) -> Content
   private let placeholder: () -> Placeholder
 
@@ -137,10 +180,12 @@ struct LiveThumbnail<Content: View, Placeholder: View>: View {
 
   init(
     url: URL?,
+    liveChannelKey: String?,
     @ViewBuilder content: @escaping (Image) -> Content,
     @ViewBuilder placeholder: @escaping () -> Placeholder
   ) {
     self.url = url
+    self.liveChannelKey = liveChannelKey
     self.content = content
     self.placeholder = placeholder
   }
@@ -148,15 +193,21 @@ struct LiveThumbnail<Content: View, Placeholder: View>: View {
   var body: some View {
     GeometryReader { geo in
       let revision = cacheBustToken + (returnRefresh?.thumbnailRevision.uuidString ?? "")
-      AsyncImage(
-        url: LiveThumbnailPolicy.freshURL(
-          from: url, renderedWidth: geo.size.width, scale: displayScale, token: revision)
-      ) { image in
-        content(image)
-      } placeholder: {
-        placeholder()
+      Group {
+        if let liveChannelKey, let frame = PlaybackReturnThumbnail.shared.image(for: liveChannelKey) {
+          content(Image(decorative: frame, scale: 1))
+        } else {
+          AsyncImage(
+            url: LiveThumbnailPolicy.freshURL(
+              from: url, renderedWidth: geo.size.width, scale: displayScale, token: revision)
+          ) { image in
+            content(image)
+          } placeholder: {
+            placeholder()
+          }
+          .id(revision)
+        }
       }
-      .id(revision)
       .frame(width: geo.size.width, height: geo.size.height)
       .clipped()
     }

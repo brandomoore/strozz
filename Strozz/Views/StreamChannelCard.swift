@@ -277,7 +277,7 @@ struct StreamChannelCard: View {
     // overlay it can't affect the anchor's size, so the badge stays in frame.
     Color.primary.opacity(0.08)
       .overlay {
-        LiveThumbnail(url: channel.thumbnailURL) { image in
+        LiveThumbnail(url: channel.thumbnailURL, liveChannelKey: channel.isLive ? channel.channelKey : nil) { image in
           image.resizable().scaledToFill()
         } placeholder: {
           Color.clear

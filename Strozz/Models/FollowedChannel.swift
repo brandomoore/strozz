@@ -63,7 +63,11 @@ extension FollowedChannel {
     /// only value that identifies them as one, so anything deduping or
     /// preventing duplicates across pools must key on this.
     var channelKey: String {
-        let key = login.isEmpty ? id : login.lowercased()
+        Self.channelKey(platform: platform, login: login, fallback: id)
+    }
+
+    static func channelKey(platform: LivePlatform, login: String, fallback: String = "") -> String {
+        let key = login.isEmpty ? fallback : login.lowercased()
         return platform == .twitch ? key : "\(platform.rawValue):\(key)"
     }
 

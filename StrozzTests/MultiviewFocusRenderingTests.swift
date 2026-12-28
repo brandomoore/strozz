@@ -274,6 +274,34 @@ final class MultiviewFocusRenderingTests: XCTestCase {
     }
   }
 
+  func testReturnThumbnailSurvivesPlayerTeardownOnlyForTheWatchedProvider() async throws {
+    let url = try await makePictureVideo(width: 1280, height: 720)
+    let item = AVPlayerItem(url: url)
+    let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [:])
+    item.add(output)
+    let player = AVPlayer(playerItem: item)
+    player.isMuted = true
+    defer { player.pause() }
+    let thumbnails = PlaybackReturnThumbnail()
+    player.play()
+    for _ in 0..<200 {
+      if player.timeControlStatus == .playing, output.hasNewPixelBuffer(forItemTime: item.currentTime()) { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let key = FollowedChannel.channelKey(platform: .kick, login: "Example")
+    thumbnails.capture(key: key, player: player, output: output)
+    player.replaceCurrentItem(with: nil)
+    for _ in 0..<100 {
+      if thumbnails.image(for: key) != nil { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let image = try XCTUnwrap(thumbnails.image(for: "kick:example"))
+    XCTAssertEqual(image.width, 640)
+    XCTAssertEqual(image.height, 360)
+    XCTAssertNil(thumbnails.image(for: "example"))
+    XCTAssertNil(thumbnails.image(for: "kick:other"))
+  }
+
   private func makePictureVideo(width: Int, height: Int) async throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
     addTeardownBlock {

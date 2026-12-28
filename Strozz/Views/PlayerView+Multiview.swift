@@ -71,7 +71,14 @@ extension PlayerView {
 
   func closePlayer() {
     if let context = model.multiviewContext { context.onClose?() }
-    else { dismiss() }
+    else {
+      if isFollowingLiveEdge, !isScrubbing, !isOffline, !isAudioOnlyActive, !isLoading {
+        PlaybackReturnThumbnail.shared.capture(
+          key: FollowedChannel.channelKey(platform: model.primaryPlatform, login: activeChannel),
+          player: player, output: playerItemVideoOutput)
+      }
+      dismiss()
+    }
   }
 
   func requestMultiviewFocus(_ target: Focusable) {
