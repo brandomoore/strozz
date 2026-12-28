@@ -572,7 +572,15 @@ extension PlayerView {
       && shouldPlayAltSource && !isOffline && !vodHandoffTransitionInFlight
   }
 
-  func restoreNativePosition(_ position: Date, item: AVPlayerItem, generation: UUID, intent: UUID) async {
+  func prepareNativeLiveResume() {
+    model.nativePositionIntent = UUID()
+    model.nativeResumePosition = nil
+    isUserPaused = false
+    pinnedToLive = true
+  }
+
+  func restoreNativePosition(_ position: Date, item: AVPlayerItem, generation: UUID, intent: UUID,
+                             resumeLiveIfUnavailable: Bool = false) async {
     let restored = await PlaybackPositionRestoration.restore(position, on: item) {
       item === player.currentItem && generation == model.nativeGeneration
         && intent == model.nativePositionIntent
@@ -584,6 +592,14 @@ extension PlayerView {
       metrics: positionError.map { ["position_error_seconds": $0] } ?? [:],
       flags: ["restored": restored])
     guard restored else {
+      if resumeLiveIfUnavailable, model.isUsingNativeHLS, !model.nativeNeedsRefresh,
+        !isOffline, !isVOD, !isUsingAltSource, canStartPlayback, scrubTargetSeconds == nil,
+        !vodHandoffTransitionInFlight {
+        recordPlaybackEvent("native_hls_position_restore_to_live", level: .warning)
+        prepareNativeLiveResume()
+        startPlayback()
+        return
+      }
       player.pause()
       errorMessage = String(localized: "Couldn't restore the previous playback position. Return to live to continue.")
       recordPlaybackEvent("native_hls_position_restore_failed", level: .error)
@@ -621,6 +637,7 @@ extension PlayerView {
     let channel = activeChannel
     let initialPosition = model.nativeResumePosition
     let initialIntent = model.nativePositionIntent
+    let initiallyPaused = isUserPaused
     model.nativeRefreshTask = Task { @MainActor in
       defer {
         if generation == model.nativeGeneration { model.nativeRefreshTask = nil }
@@ -675,8 +692,9 @@ extension PlayerView {
         recordPlaybackEvent(reason == "suspension"
           ? "native_hls_fresh_source_after_suspension" : "native_hls_fresh_source_after_failure")
         if let position {
-          await restoreNativePosition(position, item: item, generation: model.nativeGeneration, intent: intent)
-          if item === player.currentItem { isLoading = false }
+          await restoreNativePosition(position, item: item, generation: model.nativeGeneration, intent: intent,
+            resumeLiveIfUnavailable: reason == "suspension" && intent == initialIntent && initiallyPaused == isUserPaused)
+          if item === player.currentItem, model.nativeStartupTask == nil { isLoading = false }
         } else if shouldPlayAltSource {
           startPlayback()
         } else {

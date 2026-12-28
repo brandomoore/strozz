@@ -135,6 +135,20 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(model.player.currentItem?.currentDate()).timeIntervalSince(restoredDate),
       0, accuracy: 1)
     XCTAssertNil(model.errorMessage)
+
+    model.beginPlaybackAbsence(.background, isVOD: false)
+    model.backgroundedAt = Date()
+    view.suspendNativePlayback()
+    model.nativeResumePosition = restoredDate.addingTimeInterval(-49 * 60)
+    view.handleReturnToForeground()
+    await model.nativeRefreshTask?.value
+    try await waitForPlayback(model)
+    XCTAssertFalse(model.isUserPaused)
+    XCTAssertTrue(model.pinnedToLive)
+    XCTAssertTrue(model.player.isMuted)
+    XCTAssertNil(model.nativeResumePosition)
+    let liveDate = try XCTUnwrap(model.player.currentItem?.currentDate())
+    XCTAssertLessThan(Date().timeIntervalSince(liveDate), 10)
     #else
     throw XCTSkip("Only run this foreground probe on an owned simulator.")
     #endif

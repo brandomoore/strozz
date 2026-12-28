@@ -182,6 +182,7 @@ extension PlayerView {
               .focused($focus, equals: .audioResume)
           } else if isNativeLiveVideo {
             Button("Try Again") {
+              prepareNativeLiveResume()
               resetDiagnostics()
               Task { await load(reason: "native user retry") }
             }

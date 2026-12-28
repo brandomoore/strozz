@@ -334,6 +334,10 @@ iOS SDK. Provider availability and stream formats can change.
   generation, background and source changes. `native_hls_resume_retry`,
   `native_hls_resume_resolved` and `native_hls_resume_failed` distinguish attempts
   and elapsed resolution time without retaining requests or credentials.
+  On TV, preserve a paused or rewound position when it can be restored. If the
+  fresh foreground item cannot restore it, `native_hls_position_restore_to_live`
+  marks automatic live startup. A newer pause or seek takes precedence. Explicit
+  native Retry also starts live rather than carrying over a stale pause.
   Remote incidents retain a bounded follow-up checkpoint when progress resumes
   or the session closes within two minutes, grouped with the originating issue.
   `diagnostic_kind=recovery` is informational evidence, not a new failure;

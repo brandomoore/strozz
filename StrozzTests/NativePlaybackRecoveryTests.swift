@@ -656,6 +656,27 @@ final class NativeRecoveryIntegrationTests: XCTestCase {
     }
   }
 
+  func testForegroundRestoreFailureStartsLiveWithoutASecondPlayCommand() async {
+    await withModel { model, view in
+      let item = FailedRestoreItem(url: URL(fileURLWithPath: "/unavailable-position.m3u8"))
+      model.player.replaceCurrentItem(with: item)
+      model.pinnedToLive = false
+      let old = Date().addingTimeInterval(-49 * 60)
+      model.nativeResumePosition = old
+      let intent = model.nativePositionIntent
+      defer { view.cancelNativeStartup() }
+      await view.restoreNativePosition(old, item: item, generation: model.nativeGeneration,
+        intent: intent, resumeLiveIfUnavailable: true)
+      XCTAssertNil(model.errorMessage)
+      XCTAssertNil(model.nativeResumePosition)
+      XCTAssertNotEqual(model.nativePositionIntent, intent)
+      XCTAssertFalse(model.isUserPaused)
+      XCTAssertTrue(model.pinnedToLive)
+      XCTAssertTrue(view.didRequestPlayback)
+      XCTAssertNotNil(model.nativeStartupTask)
+    }
+  }
+
   func testStartupWaitAcceptsPausedNativeReplacementWithoutRetryingOrPlaying() async {
     await withModel { model, view in
       let item = PausedReadyNativeItem(url: URL(fileURLWithPath: "/nonexistent-paused-native.m3u8"))
@@ -708,6 +729,10 @@ final class NativeRecoveryIntegrationTests: XCTestCase {
       XCTAssertEqual((model.player.currentItem?.asset as? AVURLAsset)?.url.scheme, NativeLowLatencyHLS.scheme)
     }
   }
+}
+
+private final class FailedRestoreItem: AVPlayerItem, @unchecked Sendable {
+  override var status: AVPlayerItem.Status { .failed }
 }
 
 private final class PausedReadyNativeItem: AVPlayerItem, @unchecked Sendable {

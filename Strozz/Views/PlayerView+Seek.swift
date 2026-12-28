@@ -234,6 +234,7 @@ extension PlayerView {
 
   /// Toggles between pausing in place (DVR window keeps growing) and resuming.
   func toggleRewindPlayPause() {
+    model.nativePositionIntent = UUID()
     cancelNativeStartup()
     cancelNativeCatchUp(reason: "manual_pause")
     if model.isUsingNativeHLS { player.currentItem?.automaticallyPreservesTimeOffsetFromLive = false }

@@ -236,7 +236,11 @@ extension PlayerView {
   }
 
   var shouldPlayAltSource: Bool {
-    !isUserPaused && !isScrubbing && !isSleeping && backgroundedAt == nil && channelPageTarget == nil
+    !isUserPaused && canStartPlayback
+  }
+
+  var canStartPlayback: Bool {
+    !isScrubbing && !isSleeping && backgroundedAt == nil && channelPageTarget == nil
       && !model.multiviewSleepSuspended && !isMultiviewBrowsing
       && !model.audioInterrupted && !model.mediaServicesUnavailable && !model.audioSessionActivationFailed
   }
