@@ -1,72 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <title>Strozz</title>
-  <defs>
-    <linearGradient id="purple" x2="117%" y2="73%">
-      <stop stop-color="#a244fe"/>
-      <stop offset=".58" stop-color="#7d24ec"/>
-      <stop offset="1" stop-color="#5a10c4"/>
-    </linearGradient>
-    <linearGradient id="pearl" gradientUnits="userSpaceOnUse" x1="0" y1="490" x2="0" y2="585">
-      <stop stop-color="#fff8ff"/>
-      <stop offset=".8" stop-color="#e8baff"/>
-      <stop offset="1" stop-color="#e4afff"/>
-    </linearGradient>
-    <linearGradient id="lilac" xlink:href="#pearl">
-      <stop stop-color="#fff8ff"/>
-      <stop offset=".85" stop-color="#bcaeff"/>
-      <stop offset="1" stop-color="#b7abff"/>
-    </linearGradient>
-    <linearGradient id="blue" xlink:href="#pearl">
-      <stop stop-color="#fff8ff"/>
-      <stop offset=".85" stop-color="#afafff"/>
-      <stop offset="1" stop-color="#b4acff"/>
-    </linearGradient>
-    <linearGradient id="violet" xlink:href="#pearl">
-      <stop stop-color="#fff8ff"/>
-      <stop offset=".85" stop-color="#d0aaff"/>
-      <stop offset="1" stop-color="#cda7ff"/>
-    </linearGradient>
-    <linearGradient id="pink" xlink:href="#pearl">
-      <stop stop-color="#fff8ff"/>
-      <stop offset=".85" stop-color="#e5a6ed"/>
-      <stop offset="1" stop-color="#e2a3ec"/>
-    </linearGradient>
-    <linearGradient id="rose" xlink:href="#pearl">
-      <stop stop-color="#fff8ff"/>
-      <stop offset=".85" stop-color="#e2a6e5"/>
-      <stop offset="1" stop-color="#d2a2ea"/>
-    </linearGradient>
-    <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="65" y2="26" stop-color="#fff8ff">
-      <stop stop-color="#fff8ff" stop-opacity="0"/>
-      <stop offset=".4" stop-color="#fff8ff" stop-opacity=".9"/>
-      <stop offset=".6" stop-color="#fff8ff" stop-opacity=".9"/>
-      <stop offset="1" stop-color="#fff8ff" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="s-light" xlink:href="#shine" gradientTransform="translate(141 600)"/>
-    <linearGradient id="r-light" xlink:href="#shine" gradientTransform="translate(331 600)"/>
-    <linearGradient id="o-light" xlink:href="#shine" gradientTransform="translate(490 600)"/>
-    <linearGradient id="z-light" xlink:href="#shine" gradientTransform="translate(664 600)"/>
-    <linearGradient id="zz-light" xlink:href="#shine" gradientTransform="translate(680 600)"/>
-    <path id="s" d="M142 440H201C227 440 228 480 201 480H178C166 480 165 498 176 500L192 504C237 516 235 600 178 600H118C93 600 93 560 118 560H142C154 560 155 542 144 540L128 536C80 524 88 440 142 440Z"/>
-    <path id="t" d="M266 406A30 30 0 0 1 326 406V430Q326 440 336 440A20 20 0 0 1 336 480Q326 480 326 490V582Q326 600 308 600H284Q266 600 266 582V490Q266 480 256 480A20 20 0 0 1 256 440Q266 440 266 430Z"/>
-    <path id="r" d="M364 506Q364 440 430 440H459A33.2 33.2 0 0 1 459 506.4A28.6 28.6 0 0 0 430.4 535V566.8A33.2 33.2 0 0 1 364 566.8Z"/>
-    <circle id="o" cx="584" cy="520" r="80"/>
-    <path id="z" d="M696 440H764A32 32 0 0 1 792.7 486L767 537C761 549 770 560 780 560C802 560 802 600 776 600H706C682 600 669 577 680 555L705 503C711 491 704 480 692 480C670 480 670 440 696 440Z"/>
-  </defs>
-  <rect id="background" width="1024" height="1024" fill="url(#purple)"/>
-  <g id="wordmark">
-    <use xlink:href="#s" fill="url(#pearl)"/>
-    <use xlink:href="#s" fill="url(#s-light)"/>
-    <use xlink:href="#t" fill="url(#lilac)"/>
-    <use xlink:href="#r" fill="url(#blue)"/>
-    <use xlink:href="#r" fill="url(#r-light)"/>
-    <use xlink:href="#o" fill="url(#violet)"/>
-    <use xlink:href="#o" fill="url(#o-light)"/>
-    <use xlink:href="#z" fill="url(#pink)"/>
-    <use xlink:href="#z" fill="url(#z-light)"/>
-    <g transform="translate(132 0)">
-      <use xlink:href="#z" fill="url(#rose)"/>
-      <use xlink:href="#z" fill="url(#zz-light)"/>
-    </g>
-  </g>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<rect width="1024" height="1024" fill="url(#paint0_linear_1603_2)"/>
+<use xlink:href="#stroke0_1603_2" fill="url(#paint1_linear_1603_2)"/>
+<use xlink:href="#stroke0_1603_2" fill="url(#paint2_linear_1603_2)"/>
+<use xlink:href="#stroke0_1603_2" fill="url(#paint3_linear_1603_2)"/>
+<defs>
+<linearGradient id="paint0_linear_1603_2" x1="-88.3026" y1="144.073" x2="1112.3" y2="879.927" gradientUnits="userSpaceOnUse">
+<stop stop-color="#A344FF"/>
+<stop offset="0.53" stop-color="#8126EF"/>
+<stop offset="1" stop-color="#5A10C4"/>
+</linearGradient>
+<linearGradient id="paint1_linear_1603_2" x1="136.902" y1="501.717" x2="955.902" y2="501.717" gradientUnits="userSpaceOnUse">
+<stop stop-color="#E4AEFF"/>
+<stop offset="0.11937" stop-color="#B9A8FF"/>
+<stop offset="0.424958" stop-color="#A8ACFF"/>
+<stop offset="0.458862" stop-color="#ADA3FF"/>
+<stop offset="0.594146" stop-color="#D4A7FF"/>
+<stop offset="0.729431" stop-color="#E1A1F2"/>
+<stop offset="0.85626" stop-color="#E9A8D9"/>
+<stop offset="1" stop-color="#BE9BF9"/>
+</linearGradient>
+<linearGradient id="paint2_linear_1603_2" x1="148.52" y1="441.266" x2="871.693" y2="704.515" gradientUnits="userSpaceOnUse">
+<stop stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.0593709" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.101647" stop-color="#FBF2FF" stop-opacity="0.95"/>
+<stop offset="0.11433" stop-color="#FBF2FF"/>
+<stop offset="0.148151" stop-color="#FBF2FF" stop-opacity="0.08"/>
+<stop offset="0.285075" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.327351" stop-color="#FBF2FF"/>
+<stop offset="0.340034" stop-color="#FBF2FF"/>
+<stop offset="0.378083" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.475772" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.518049" stop-color="#FBF2FF"/>
+<stop offset="0.530732" stop-color="#FBF2FF"/>
+<stop offset="0.56878" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.687154" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.729431" stop-color="#FBF2FF" stop-opacity="0.98"/>
+<stop offset="0.737886" stop-color="#FBF2FF"/>
+<stop offset="0.775935" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.890081" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="0.923902" stop-color="#FBF2FF"/>
+<stop offset="0.936585" stop-color="#FBF2FF"/>
+<stop offset="0.974634" stop-color="#FBF2FF" stop-opacity="0"/>
+<stop offset="1" stop-color="#FBF2FF" stop-opacity="0"/>
+</linearGradient>
+<linearGradient id="paint3_linear_1603_2" x1="551.5" y1="282.948" x2="551.5" y2="720.486" gradientUnits="userSpaceOnUse">
+<stop stop-color="#FFF8FF" stop-opacity="0.16"/>
+<stop offset="0.055" stop-color="#FFF8FF" stop-opacity="0.3"/>
+<stop offset="0.14" stop-color="#FFF8FF" stop-opacity="0.85"/>
+<stop offset="0.21" stop-color="#FFF8FF"/>
+<stop offset="0.415" stop-color="#FFF8FF"/>
+<stop offset="0.48" stop-color="#FFF8FF" stop-opacity="0.945"/>
+<stop offset="0.565" stop-color="#FFF8FF" stop-opacity="0.525"/>
+<stop offset="0.655" stop-color="#FFF8FF" stop-opacity="0.055"/>
+<stop offset="0.74" stop-color="#FFF8FF" stop-opacity="0"/>
+<stop offset="1" stop-color="#FFF8FF" stop-opacity="0"/>
+</linearGradient>
+<path id="stroke0_1603_2" d="M202.795 440C212.803 440 220.916 448.954 220.916 460C220.916 471.046 212.803 480 202.795 480H177.735C172.625 480 168.481 484.573 168.481 490.213C168.481 495.008 171.504 499.157 175.747 500.188L187.759 503.104C210.12 508.533 224 526.639 224 550.639C224 577.9 203.977 600 179.277 600H117.205C107.197 600 99.084 591.046 99.084 580C99.0841 568.954 107.197 560 117.205 560H142.265C147.375 560 151.519 555.427 151.519 549.787C151.518 544.992 148.496 540.844 144.253 539.813L132.241 536.896C109.88 531.467 96.0002 513.362 96 489.362C96 462.101 116.023 440 140.723 440H202.795ZM296 376C312.568 376 326 389.432 326 406V430.344C326 435.944 330.54 440.485 336.141 440.485C347.109 440.485 356 449.457 356 460.425C356 471.393 347.108 480.364 336.141 480.364C330.54 480.364 326 484.904 326 490.505V570C326 582.263 326 588.394 322.97 592.748C321.824 594.395 320.395 595.825 318.748 596.971C314.394 600 308.262 600 296 600C283.738 600 277.606 600 273.252 596.971C271.605 595.825 270.176 594.395 269.03 592.748C266 588.394 266 582.263 266 570V490.505C266 484.904 261.46 480.364 255.859 480.364C244.892 480.364 236 471.393 236 460.425C236 449.457 244.891 440.485 255.859 440.485C261.46 440.485 266 435.944 266 430.344V406C266 389.432 279.432 376 296 376ZM459.194 440.001C477.274 440.094 491.907 454.727 492 472.807V473.577C491.907 491.656 477.274 506.29 459.194 506.383C459.11 506.383 458.993 506.383 458.761 506.383C458.495 506.383 458.361 506.383 458.26 506.384C443.008 506.495 430.671 518.831 430.561 534.083C430.56 534.184 430.56 534.304 430.56 534.543V567.264C430.429 585.289 415.848 599.868 397.823 599.999C397.704 600 397.563 600 397.28 600C396.998 600 396.856 600 396.736 599.999C378.711 599.868 364.132 585.289 364.001 567.264C364 567.144 364 567.002 364 566.72V524.592C364 505.687 364 496.235 365.974 488.456C371.771 465.61 389.61 447.77 412.456 441.974C420.235 440 429.687 440 448.591 440H458.809C459.009 440 459.11 440.001 459.194 440.001ZM584 440C628.183 440 664 475.817 664 520C664 564.183 628.183 600 584 600C539.817 600 504 564.183 504 520C504 475.817 539.817 440 584 440ZM763.717 440C781.546 440 796 454.454 796 472.283C796 477.356 794.804 482.358 792.51 486.883L766.801 537.587C761.595 547.854 769.055 560 780.566 560C789.09 560 796 566.91 796 575.434V580C796 591.046 787.046 600 776 600H706.146C689.497 600 676 586.503 676 569.854C676 565.261 677.05 560.728 679.069 556.603L705.582 502.436C710.65 492.082 703.111 480 691.584 480C682.977 480 676 473.023 676 464.416V460C676 448.954 684.954 440 696 440H763.717ZM895.717 440C913.546 440 928 454.454 928 472.283C928 477.356 926.804 482.358 924.51 486.883L898.801 537.587C893.595 547.854 901.055 560 912.566 560C921.09 560 928 566.91 928 575.434V580C928 591.046 919.046 600 908 600H838.146C821.497 600 808 586.503 808 569.854C808 565.261 809.05 560.728 811.069 556.603L837.582 502.436C842.65 492.082 835.111 480 823.584 480C814.977 480 808 473.023 808 464.416V460C808 448.954 816.954 440 828 440H895.717Z"/>
+</defs>
 </svg>

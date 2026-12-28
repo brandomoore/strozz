@@ -27,15 +27,15 @@ class BrandAssetsTests(unittest.TestCase):
     def test_tv_mark_is_centered_with_safe_margins(self):
         logo = brand_assets.render_logo(1024, 1024, hide="background")
         logo = logo.crop(logo.getbbox())
-        layer = brand_assets.centered_logo(logo, 400, 240, brand_assets.ICON_LOGO_FRACTION)
+        layer = brand_assets.centered_logo(logo, 400, 240, brand_assets.ICON_LOGO_FRACTION,
+                                           baseline=brand_assets.ICON_BASELINE)
         left, top, right, bottom = layer.getbbox()
-        self.assertGreater(right - left, 290)
+        self.assertAlmostEqual(right - left, 234, delta=6)
         self.assertGreaterEqual(left, 30)
         self.assertGreaterEqual(top, 20)
         self.assertLessEqual(right, 370)
         self.assertLessEqual(bottom, 220)
         self.assertLessEqual(abs((left + right) / 2 - 200), 1)
-        self.assertLessEqual(abs((top + bottom) / 2 - 120), 1)
 
     def test_every_declared_variant_is_regenerated_without_changing_catalog_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -73,6 +73,12 @@ class BrandAssetsTests(unittest.TestCase):
             for relative, size in expected.items():
                 with Image.open(assets / relative) as image:
                     self.assertEqual(image.size, size, str(relative))
+                    if "Front.imagestacklayer" in str(relative):
+                        ink = np.array(image.getchannel("A")) >= 128
+                        # The rightmost z has no ascender or descender.
+                        body = ink[:, 2 * image.width // 3:].any(axis=1)
+                        self.assertAlmostEqual(body.sum(), 90 * image.width / 800, delta=1)
+                        self.assertAlmostEqual(np.flatnonzero(body)[-1] + 1, 278 * image.height / 480, delta=1)
                     if any(key in str(relative) for key in ("Back.imagestacklayer", "Top Shelf Image", "StrozzLogo")):
                         self.assertEqual(image.mode, "RGB", str(relative))
                     else:

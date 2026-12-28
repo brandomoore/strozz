@@ -14,14 +14,19 @@ from PIL import Image, ImageFilter
 ROOT = Path(__file__).resolve().parents[1]
 LOGO = ROOT / "Branding/strozz_logo.svg"
 ASSETS = ROOT / "Strozz/Assets.xcassets"
-ICON_LOGO_FRACTION = 0.76
+# Plozz's lowercase body is 90 px on an 800 px tile. Strozz is 832 units wide
+# with a 160-unit body; the taller t is not part of that measurement.
+ICON_LOGO_FRACTION = (90 / 800) * (832 / 160)
+ICON_BASELINE = 278 / 480
 TOP_SHELF_LOGO_FRACTION = 1.25  # relative to banner height
 
 
 def render_logo(width, height, *, hide=None) -> Image.Image:
     svg = ET.parse(LOGO).getroot()
     if hide:
-        svg.remove(svg.find(f"./*[@id='{hide}']"))
+        tag = "rect" if hide == "background" else "use"
+        for element in svg.findall(f"{{*}}{tag}"):
+            svg.remove(element)
     svg.set("preserveAspectRatio", "none")
     png = cairosvg.svg2png(bytestring=ET.tostring(svg), output_width=width, output_height=height)
     with Image.open(io.BytesIO(png)) as image:
@@ -32,11 +37,12 @@ def background(width, height):
     return render_logo(width, height, hide="wordmark")
 
 
-def centered_logo(logo: Image.Image, width: int, height: int, fraction: float) -> Image.Image:
+def centered_logo(logo: Image.Image, width: int, height: int, fraction: float, *, baseline=None) -> Image.Image:
     layer = Image.new("RGBA", (width, height))
     target = round(width * fraction)
     mark = logo.resize((target, round(target * logo.height / logo.width)), Image.Resampling.LANCZOS)
-    layer.alpha_composite(mark, ((width - mark.width) // 2, (height - mark.height) // 2))
+    top = (height - mark.height) // 2 if baseline is None else round(height * baseline) - mark.height
+    layer.alpha_composite(mark, ((width - mark.width) // 2, top))
     return layer
 
 
@@ -59,7 +65,7 @@ def generate(assets: Path = ASSETS) -> list[Path]:
     brand = assets / "AppIcon.brandassets"
 
     def front(w, h):
-        return centered_logo(logo, w, h, ICON_LOGO_FRACTION)
+        return centered_logo(logo, w, h, ICON_LOGO_FRACTION, baseline=ICON_BASELINE)
 
     def shadow(w, h):
         mask = front(w, h).getchannel("A").filter(ImageFilter.GaussianBlur(w * 0.018))
