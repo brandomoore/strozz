@@ -787,10 +787,22 @@ The diagnostics CLI defaults to the new app. To inspect a still-installed
 legacy build, explicitly pass `--bundle com.thatcube.Twozz`. Keep historical
 release archives and receipts associated with their original bundle ID.
 
-`Branding/strozz_logo.svg` is the canonical Strozz mark. The in-app SVG and
-transparent splash artwork use it unchanged; the layered tvOS icons and static
-Top Shelf images pair it with charcoal (`#1C1C1E`) and a subtle purple radial
-glow. The background follows Plozz's smooth treatment, without grain or static.
+### Editing the Strozz logo
+
+Edit [the SVG master](Branding/strozz_logo.svg), not the generated PNGs. It
+was redrawn from [the original 1024 × 1024 PNG](Branding/strozz-reference.png)
+by tracing the letter contours and sampling the gradients. The paths in `defs`
+need no font. Both z's share one path. Edit `purple` for the backdrop, the
+individual letter gradients for color, and `shine` for the diagonal highlights.
+Keep `background` and `wordmark` as separate top-level elements with those IDs.
+
+The website uses the SVG directly. The generator renders the full square for
+mobile (1024 px) and in-app artwork (132 pt at 1×–3×). For other sizes it hides
+the background, renders at 3072 px, crops to the alpha bounds and scales the
+letters proportionally with Lanczos. The transparent splash uses 90% of its
+width. The tvOS front layer uses 76%, above a blurred shadow and opaque purple
+back layer. Both Top Shelf banners use a wordmark 1.25 times the banner height
+in width. Adjust those proportions in `tools/generate_brand_assets.py`.
 
 To regenerate all catalog variants while preserving their dimensions and layers:
 
@@ -800,9 +812,9 @@ python3 tools/generate_brand_assets.py
 python3 -m unittest discover -s tools/tests -p 'test_brand_assets.py'
 ```
 
-The iOS `MobileAppIcon` uses the same mark and opaque charcoal treatment.
-Regenerate only that 1024-pixel icon with
-`python3 tools/generate_brand_assets.py --mobile-only`.
+Use `--mobile-only` to regenerate just the iOS icon. The tests compare the
+SVG render against the supplied PNG; update the reference only for an intentional
+redesign. Commit the master and regenerated catalog images together.
 
 ### Go Live Alerts
 

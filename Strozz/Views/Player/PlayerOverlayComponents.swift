@@ -246,11 +246,11 @@ struct SleepingScreen: View {
 
   private func centerContent(pulse: Double) -> some View {
     VStack(spacing: 22) {
-      Image("StrozzPixelLogo")
+      Image("StrozzLogo")
         .resizable()
-        .interpolation(.none)
         .scaledToFit()
         .frame(width: 132, height: 132)
+        .clipShape(.rect(cornerRadius: 29))
         .opacity(0.82 + 0.15 * pulse)
         .shadow(color: brandPurple.opacity(0.45), radius: 26)
         .shadow(color: ember.opacity(0.35), radius: 14)

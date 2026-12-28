@@ -25,11 +25,11 @@ struct SettingsAboutSection: View {
   var body: some View {
     HStack(alignment: .top, spacing: 32) {
       VStack(alignment: .leading, spacing: 16) {
-        Image("StrozzPixelLogo")
+        Image("StrozzLogo")
           .resizable()
-          .interpolation(.none)
           .scaledToFit()
           .frame(width: 72, height: 72)
+          .clipShape(.rect(cornerRadius: 16))
 
         if showsTitle {
           Text("About")

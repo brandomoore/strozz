@@ -75,11 +75,11 @@ struct GoLiveAlertsSetupView: View {
   private struct GoLiveAlertsSetupHeader: View {
     var body: some View {
       HStack(spacing: 28) {
-        Image("StrozzPixelLogo")
+        Image("StrozzLogo")
           .resizable()
-          .interpolation(.none)
           .scaledToFit()
           .frame(width: 96, height: 96)
+          .clipShape(.rect(cornerRadius: 21))
           .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: 12) {

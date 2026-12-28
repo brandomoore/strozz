@@ -1,64 +1,72 @@
-<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-<g clip-path="url(#clip0_911_1255)">
-<rect x="7" y="25" width="1" height="5" fill="black"/>
-<rect x="8" y="29" width="2" height="1" fill="black"/>
-<rect x="10" y="28" width="1" height="1" fill="black"/>
-<rect x="11" y="27" width="1" height="1" fill="black"/>
-<rect x="12" y="26" width="1" height="1" fill="black"/>
-<rect x="13" y="25" width="13" height="1" fill="black"/>
-<rect x="26" y="24" width="1" height="1" fill="black"/>
-<rect x="27" y="23" width="1" height="1" fill="black"/>
-<rect x="28" y="21" width="1" height="2" fill="black"/>
-<rect x="29" y="7" width="1" height="14" fill="black"/>
-<rect x="28" y="5" width="1" height="2" fill="black"/>
-<rect x="27" y="4" width="1" height="1" fill="black"/>
-<rect x="25" y="3" width="2" height="1" fill="black"/>
-<rect x="7" y="2" width="18" height="1" fill="black"/>
-<rect x="5" y="3" width="2" height="1" fill="black"/>
-<rect x="4" y="4" width="1" height="1" fill="black"/>
-<rect x="3" y="5" width="1" height="2" fill="black"/>
-<rect x="2" y="7" width="1" height="14" fill="black"/>
-<rect x="3" y="21" width="1" height="2" fill="black"/>
-<rect x="4" y="23" width="1" height="1" fill="black"/>
-<rect x="5" y="24" width="2" height="1" fill="black"/>
-<rect x="5" y="23" width="3" height="1" fill="#7243C3"/>
-<rect x="4" y="22" width="1" height="1" fill="#7243C3"/>
-<rect x="4" y="20" width="1" height="2" fill="#7243C3"/>
-<rect x="3" y="18" width="1" height="3" fill="#7243C3"/>
-<rect x="28" y="18" width="1" height="3" fill="#7243C3"/>
-<rect x="27" y="21" width="1" height="2" fill="#7243C3"/>
-<rect x="26" y="23" width="1" height="1" fill="#7243C3"/>
-<rect x="12" y="24" width="14" height="1" fill="#7243C3"/>
-<rect x="11" y="25" width="2" height="1" fill="#7243C3"/>
-<rect x="10" y="26" width="2" height="1" fill="#7243C3"/>
-<rect x="9" y="27" width="2" height="1" fill="#7243C3"/>
-<rect x="8" y="28" width="2" height="1" fill="#7243C3"/>
-<rect x="8" y="24" width="1" height="4" fill="#7243C3"/>
-<rect x="7" y="24" width="1" height="1" fill="#7243C3"/>
-<rect x="3" y="7" width="1" height="2" fill="#AD84EC"/>
-<rect x="4" y="5" width="1" height="2" fill="#AD84EC"/>
-<rect x="5" y="4" width="2" height="1" fill="#AD84EC"/>
-<rect x="7" y="3" width="18" height="1" fill="#AD84EC"/>
-<rect x="25" y="4" width="2" height="1" fill="#AD84EC"/>
-<rect x="27" y="5" width="1" height="1" fill="#AD84EC"/>
-<rect x="27" y="6" width="1" height="1" fill="#AD84EC"/>
-<rect x="28" y="7" width="1" height="3" fill="#AD84EC"/>
-<path d="M4 9V8V7H5V6V5H6H7V4H8H24H25V5H26H27V6V7H28V8V9H29V18H28V20V21H27V22V23H26V24H25H12V25H11V26H10V27H9V26V24H7V23H6H5V22V21H4V19H3L3 9H4Z" fill="#8F52F6"/>
-<path d="M12 10H15V11H12V10Z" fill="white"/>
-<path d="M17 10H20V11H17V10Z" fill="white"/>
-<path d="M13 11H15V12H13V11Z" fill="white"/>
-<path d="M18 11H20V12H18V11Z" fill="white"/>
-<path d="M12 12H14V13H12V12Z" fill="white"/>
-<path d="M17 12H19V13H17V12Z" fill="white"/>
-<path d="M12 13H15V14H12V13Z" fill="white"/>
-<path d="M17 13H20V14H17V13Z" fill="white"/>
-<path d="M13 16H14V17H13V16Z" fill="white"/>
-<path d="M18 16H19V17H18V16Z" fill="white"/>
-<path d="M14 17H18V18H14V17Z" fill="white"/>
-</g>
-<defs>
-<clipPath id="clip0_911_1255">
-<rect width="28" height="28" fill="white" transform="translate(2 2)"/>
-</clipPath>
-</defs>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Strozz</title>
+  <defs>
+    <linearGradient id="purple" x2="117%" y2="73%">
+      <stop stop-color="#a244fe"/>
+      <stop offset=".58" stop-color="#7d24ec"/>
+      <stop offset="1" stop-color="#5a10c4"/>
+    </linearGradient>
+    <linearGradient id="pearl" gradientUnits="userSpaceOnUse" x1="0" y1="490" x2="0" y2="585">
+      <stop stop-color="#fff8ff"/>
+      <stop offset=".8" stop-color="#e8baff"/>
+      <stop offset="1" stop-color="#e4afff"/>
+    </linearGradient>
+    <linearGradient id="lilac" xlink:href="#pearl">
+      <stop stop-color="#fff8ff"/>
+      <stop offset=".85" stop-color="#bcaeff"/>
+      <stop offset="1" stop-color="#b7abff"/>
+    </linearGradient>
+    <linearGradient id="blue" xlink:href="#pearl">
+      <stop stop-color="#fff8ff"/>
+      <stop offset=".85" stop-color="#afafff"/>
+      <stop offset="1" stop-color="#b4acff"/>
+    </linearGradient>
+    <linearGradient id="violet" xlink:href="#pearl">
+      <stop stop-color="#fff8ff"/>
+      <stop offset=".85" stop-color="#d0aaff"/>
+      <stop offset="1" stop-color="#cda7ff"/>
+    </linearGradient>
+    <linearGradient id="pink" xlink:href="#pearl">
+      <stop stop-color="#fff8ff"/>
+      <stop offset=".85" stop-color="#e5a6ed"/>
+      <stop offset="1" stop-color="#e2a3ec"/>
+    </linearGradient>
+    <linearGradient id="rose" xlink:href="#pearl">
+      <stop stop-color="#fff8ff"/>
+      <stop offset=".85" stop-color="#e2a6e5"/>
+      <stop offset="1" stop-color="#d2a2ea"/>
+    </linearGradient>
+    <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="65" y2="26" stop-color="#fff8ff">
+      <stop stop-color="#fff8ff" stop-opacity="0"/>
+      <stop offset=".4" stop-color="#fff8ff" stop-opacity=".9"/>
+      <stop offset=".6" stop-color="#fff8ff" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#fff8ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="s-light" xlink:href="#shine" gradientTransform="translate(141 600)"/>
+    <linearGradient id="r-light" xlink:href="#shine" gradientTransform="translate(331 600)"/>
+    <linearGradient id="o-light" xlink:href="#shine" gradientTransform="translate(490 600)"/>
+    <linearGradient id="z-light" xlink:href="#shine" gradientTransform="translate(664 600)"/>
+    <linearGradient id="zz-light" xlink:href="#shine" gradientTransform="translate(680 600)"/>
+    <path id="s" d="M142 440H201C227 440 228 480 201 480H178C166 480 165 498 176 500L192 504C237 516 235 600 178 600H118C93 600 93 560 118 560H142C154 560 155 542 144 540L128 536C80 524 88 440 142 440Z"/>
+    <path id="t" d="M266 406A30 30 0 0 1 326 406V430Q326 440 336 440A20 20 0 0 1 336 480Q326 480 326 490V582Q326 600 308 600H284Q266 600 266 582V490Q266 480 256 480A20 20 0 0 1 256 440Q266 440 266 430Z"/>
+    <path id="r" d="M364 506Q364 440 430 440H459A33.2 33.2 0 0 1 459 506.4A28.6 28.6 0 0 0 430.4 535V566.8A33.2 33.2 0 0 1 364 566.8Z"/>
+    <circle id="o" cx="584" cy="520" r="80"/>
+    <path id="z" d="M696 440H764A32 32 0 0 1 792.7 486L767 537C761 549 770 560 780 560C802 560 802 600 776 600H706C682 600 669 577 680 555L705 503C711 491 704 480 692 480C670 480 670 440 696 440Z"/>
+  </defs>
+  <rect id="background" width="1024" height="1024" fill="url(#purple)"/>
+  <g id="wordmark">
+    <use xlink:href="#s" fill="url(#pearl)"/>
+    <use xlink:href="#s" fill="url(#s-light)"/>
+    <use xlink:href="#t" fill="url(#lilac)"/>
+    <use xlink:href="#r" fill="url(#blue)"/>
+    <use xlink:href="#r" fill="url(#r-light)"/>
+    <use xlink:href="#o" fill="url(#violet)"/>
+    <use xlink:href="#o" fill="url(#o-light)"/>
+    <use xlink:href="#z" fill="url(#pink)"/>
+    <use xlink:href="#z" fill="url(#z-light)"/>
+    <g transform="translate(132 0)">
+      <use xlink:href="#z" fill="url(#rose)"/>
+      <use xlink:href="#z" fill="url(#zz-light)"/>
+    </g>
+  </g>
 </svg>
