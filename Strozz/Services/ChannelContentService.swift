@@ -22,10 +22,12 @@ struct ChannelSignals {
   let tags: Set<String>
   /// Current concurrent viewers, used to favor similarly-sized peers.
   let viewerTier: Int?
+  /// Recurring title words in personalized discovery, not channel-page tags.
+  var topics: Set<String> = []
 
   /// Categories ordered by descending affinity — the seeds for candidate search.
   var rankedCategories: [String] {
-    categoryWeights.sorted { $0.value > $1.value }.map(\.key)
+    categoryWeights.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key)
   }
 }
 

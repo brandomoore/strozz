@@ -23,23 +23,12 @@ final class PersonalizedRecommendationsService {
   private(set) var lastUpdatedAt: Date?
   private var refreshID = UUID()
 
-  /// History is normalized independently and weighted more heavily than follows:
-  /// what you actively choose to watch is a stronger, fresher taste signal than
-  /// who you happen to follow. With both present at equal normalized strength,
-  /// watching influences the profile ~2.5x as much as following.
-  private static let followShare = 0.4
-  private static let watchShare = 1.0
   /// Generic catch-all categories ("Just Chatting", etc.) say little about taste,
   /// so they're heavily discounted — same rationale as the channel-DNA engine.
   private static let genericWeight = 0.15
 
-  /// At most this many "because you watch X" affinity picks lead the rail, so
-  /// they sharpen results without drowning out category-based discovery.
+  /// Mix creator connections with community picks rather than front-loading them.
   private static let maxAffinityPicks = 6
-  /// How many of the viewer's channels seed the affinity expansion, and how many
-  /// neighbor logins we'll check for being live — both bounded so the extra GQL
-  /// lookup stays cheap.
-  private static let maxAffinitySeeds = 10
   private static let maxAffinityCandidates = 30
 
   /// Rebuilds recommendations from the current follows and watch history. Clears
@@ -49,6 +38,7 @@ final class PersonalizedRecommendationsService {
     followedCategories: [String: Int],
     followedLogins: Set<String>,
     history: WatchHistoryService,
+    discovery: [FollowedChannel] = [],
     feedback: RecommendationFeedback = .empty,
     affinity: StreamerAffinityMap = .empty
   ) async {
@@ -69,48 +59,56 @@ final class PersonalizedRecommendationsService {
       }
     }
 
+    let now = Date()
+    let regulars = history.regulars(now: now).filter { !feedback.blockedLogins.contains($0.channelKey) }
     let profile = Self.buildProfile(
-      follows: follows, followedCategories: followedCategories, history: history)
+      follows: follows, followedCategories: followedCategories,
+      entries: history.entries.filter { !feedback.blockedLogins.contains($0.channelKey) }, now: now)
 
     // Channels the viewer already follows or marked "Not interested" never
     // belong in the rail. Combine the full follow list (online + offline) with
     // the currently-live follows so nothing they follow can slip in.
     let exclude = followedLogins
       .union(follows.map(\.channelKey))
+      .union(regulars.map(\.channelKey))
       .union(feedback.blockedLogins)
 
     // Two parallel sources:
     //  • Category engine — live peers that share the viewer's taste in *games*.
     //  • Affinity expansion — similar streamers of the channels the viewer
-    //    actually watches, regardless of category (e.g. Ludwig → Squeex), from
-    //    the "viewers of X also watch Y" graph. This is what lets a variety
+    //    actually watches, regardless of category, from the public creator
+    //    similarity graph. This is what lets a variety
     //    streamer surface a friend who streams something else entirely.
-    let seedLogins = Self.affinitySeedLogins(follows: follows, history: history)
-    let signals = ChannelSignals(
-      login: "",
-      categoryWeights: profile.categoryWeights,
-      language: nil,
-      tags: [],
-      viewerTier: profile.viewerTier
-    )
+    let neighbors = Self.affinityCandidates(
+      regulars: regulars, follows: followedLogins.union(follows.map(\.channelKey)),
+      affinity: affinity, exclude: exclude, blocked: feedback.blockedLogins)
+    let discoveryFeedback = RecommendationFeedback(blockedLogins: exclude, mutedTitleTokens: feedback.mutedTitleTokens)
 
     async let categoryRecs: [FollowedChannel] = profile.categoryWeights.isEmpty
       ? []
       : SimilarChannelsEngine.recommend(
-          using: signals, seedLimit: 6, resultLimit: 18, maxPerCategory: 3, feedback: feedback)
-    async let affinityRecs: [FollowedChannel] = Self.affinityPicks(
-      seedLogins: seedLogins, affinity: affinity, exclude: exclude)
+          using: profile, seedLimit: 6, resultLimit: 18, maxPerCategory: 3, feedback: discoveryFeedback)
+    async let affinityRecs = SimilarChannelsEngine.liveChannels(forLogins: neighbors)
 
     let recommended = await categoryRecs
-    let picks = await affinityRecs
+    let live = await affinityRecs
+    let related = neighbors.compactMap { login in live.first { $0.channelKey == login } }
+    let matches = Self.communityPicks(discovery, profile: profile, feedback: discoveryFeedback)
+    var picks = related
+    for (index, match) in matches.enumerated() {
+      picks.insert(match, at: min(index * 2 + 1, picks.count))
+    }
     guard !Task.isCancelled, refreshID == request else { return }
 
-    // Lead with affinity picks (capped so they don't swamp the rail), then fill
-    // with category-based peers, de-duplicating by login and dropping excludes.
+    // Leave space for new communities even when many related creators are live.
     let identities = KickUnifiedFeed.Identities(KickUnifiedFeed.confirmedLinks(for: follows + picks + recommended))
     var seen = exclude
     var merged: [FollowedChannel] = []
-    for channel in picks.prefix(Self.maxAffinityPicks) + recommended {
+    var order = recommended
+    for (index, pick) in picks.prefix(Self.maxAffinityPicks).enumerated() {
+      order.insert(pick, at: min(index * 3, order.count))
+    }
+    for channel in order {
       let keys = identities.keys(for: channel)
       guard keys.isDisjoint(with: seen) else { continue }
       seen.formUnion(keys)
@@ -118,6 +116,22 @@ final class PersonalizedRecommendationsService {
       if merged.count >= 18 { break }
     }
     channels = merged
+  }
+
+  /// Find creators outside the small curated graph and outside the usual
+  /// games. Require two recurring cues, not just one coincidental title word.
+  static func communityPicks(
+    _ discovery: [FollowedChannel], profile: ChannelSignals, feedback: RecommendationFeedback
+  ) -> [FollowedChannel] {
+    guard profile.topics.count >= 2 else { return [] }
+    return Array(discovery.lazy.filter { channel in
+      guard channel.isLive, !channel.hasUnsupportedLiveProtection,
+        !feedback.blockedLogins.contains(channel.channelKey),
+        profile.categoryWeights[channel.gameName] == nil else { return false }
+      let words = WatchDay.topics(in: channel.title)
+      return words.isDisjoint(with: feedback.mutedTitleTokens.keys)
+        && words.intersection(profile.topics).count >= 2
+    }.prefix(2))
   }
 
   /// Immediately drops a channel from the current rail without a network refresh,
@@ -128,73 +142,34 @@ final class PersonalizedRecommendationsService {
     channels.removeAll { $0.channelKey == key }
   }
 
-  // MARK: - Affinity expansion ("viewers of X also watch Y")
-
-  /// The viewer's most-watched and most-followed channels — the seeds whose
-  /// similar streamers we expand into recommendations. Watched channels lead,
-  /// since actively choosing to watch is the stronger taste signal.
-  private static func affinitySeedLogins(
-    follows: [FollowedChannel], history: WatchHistoryService
+  /// Combine independent endorsements before spending the bounded live lookup.
+  /// Unmapped creators don't consume slots, and offline follows can contribute.
+  static func affinityCandidates(
+    regulars: [WatchHistoryEntry], follows: Set<String>, affinity: StreamerAffinityMap,
+    exclude: Set<String>, blocked: Set<String>
   ) -> [String] {
-    let watched = history.entries
-      .filter { $0.platform == .twitch }
-      .sorted { ($0.watchCount, $0.lastWatchedAt) > ($1.watchCount, $1.lastWatchedAt) }
-      .map { $0.login.lowercased() }
-    let followed = follows
-      .filter { $0.platform == .twitch }
-      .sorted { ($0.viewerCount ?? 0) > ($1.viewerCount ?? 0) }
-      .map { $0.login.lowercased() }
-
-    var seeds: [String] = []
-    var seen: Set<String> = []
-    for login in watched + followed {
-      guard !login.isEmpty, seen.insert(login).inserted else { continue }
-      seeds.append(login)
-      if seeds.count >= maxAffinitySeeds { break }
+    var weights = [String: Double]()
+    for login in follows where !affinity.similar(to: login).isEmpty { weights[login] = 1 }
+    for (rank, entry) in regulars.filter({ $0.platform == .twitch }).enumerated() {
+      weights[entry.channelKey] = 1 + 2 / sqrt(Double(rank + 1))
     }
-    return seeds
-  }
-
-  /// Resolves the seeds' similar streamers (best-first, excluding follows/blocked)
-  /// to those who are **live right now**, preserving affinity-priority order.
-  private static func affinityPicks(
-    seedLogins: [String], affinity: StreamerAffinityMap, exclude: Set<String>
-  ) async -> [FollowedChannel] {
-    guard !affinity.isEmpty, !seedLogins.isEmpty else { return [] }
-    let seedSet = Set(seedLogins)
-
-    var candidateOrder: [String] = []
-    var seen: Set<String> = []
-    for seed in seedLogins {
-      for neighbor in affinity.similar(to: seed) {
-        guard !exclude.contains(neighbor), !seedSet.contains(neighbor),
-              seen.insert(neighbor).inserted
-        else { continue }
-        candidateOrder.append(neighbor)
-        if candidateOrder.count >= maxAffinityCandidates { break }
+    var votes = [String: Double]()
+    for seed in weights.keys.sorted() where !blocked.contains(seed) {
+      for (rank, neighbor) in affinity.similar(to: seed).enumerated() where !exclude.contains(neighbor) {
+        votes[neighbor, default: 0] += weights[seed, default: 0] / sqrt(Double(rank + 1))
       }
-      if candidateOrder.count >= maxAffinityCandidates { break }
     }
-    guard !candidateOrder.isEmpty else { return [] }
-
-    let live = await SimilarChannelsEngine.liveChannels(forLogins: candidateOrder)
-    let byLogin = Dictionary(
-      live.map { ($0.login.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-    return candidateOrder.compactMap { byLogin[$0] }
+    return votes.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+      .prefix(maxAffinityCandidates).map(\.key)
   }
 
   // MARK: - Taste profile
 
-  private struct Profile {
-    let categoryWeights: [String: Double]
-    let viewerTier: Int?
-  }
-
-  private static func buildProfile(
+  static func buildProfile(
     follows: [FollowedChannel],
     followedCategories: [String: Int],
-    history: WatchHistoryService
-  ) -> Profile {
+    entries: [WatchHistoryEntry], now: Date
+  ) -> ChannelSignals {
     // Follow signal: prefer the full follow list (online + offline) when we have
     // it; otherwise fall back to the categories of currently-live follows.
     var followRaw: [String: Double] = [:]
@@ -212,26 +187,45 @@ final class PersonalizedRecommendationsService {
       }
     }
 
-    // Normalize each signal to 0...1 on its own so the *relative* influence of
-    // follows vs. watching is governed by the shares above, not by raw counts (a
-    // category with 30 follows shouldn't automatically bury what you actually
-    // watch).
     for channel in follows where channel.platform == .kick && !followedCategories.isEmpty {
       let game = channel.gameName.trimmingCharacters(in: .whitespacesAndNewlines)
       if !game.isEmpty { followRaw[game, default: 0] += 1 }
     }
-    let normalizedFollows = normalize(followRaw)
-    let normalizedHistory = normalize(history.categoryAffinities())
-
-    var combined: [String: Double] = [:]
-    for key in Set(normalizedFollows.keys).union(normalizedHistory.keys) {
-      let value = followShare * (normalizedFollows[key] ?? 0)
-        + watchShare * (normalizedHistory[key] ?? 0)
-      combined[key] = value * (ChannelContentService.isGeneric(key) ? genericWeight : 1.0)
+    // A whole event (even across many channels) gets one vote per day.
+    // Apply the confidence floor BEFORE normalization so stale games expire.
+    var games: [String: Set<Date>] = [:]
+    var topics: [String: Set<Date>] = [:]
+    for entry in entries {
+      for day in entry.days ?? [] where now.timeIntervalSince(day.date) < 42 * 86400 {
+        if !day.category.isEmpty, day.category.lowercased() != "live" {
+          games[day.category, default: []].insert(day.date)
+        }
+        for token in day.topics { topics[token, default: []].insert(day.date) }
+      }
     }
-
-    let weights = normalize(combined)
-    return Profile(categoryWeights: weights, viewerTier: medianTier(follows: follows, history: history))
+    func strength(_ days: Set<Date>) -> Double {
+      guard days.count >= 2 else { return 0 }
+      let score = days.reduce(0.0) { $0 + exp2(-max(0, now.timeIntervalSince($1)) / (10 * 86400)) }
+      return score >= 1.25 ? score : 0
+    }
+    let watched = games.mapValues(strength).filter { $0.value > 0 }
+    let reinforced = !watched.isEmpty || followRaw.values.contains { $0 >= 2 }
+    var combined = watched
+    for (game, count) in followRaw where count >= 2 || !reinforced || watched[game] != nil {
+      combined[game, default: 0] += min(3, sqrt(count))
+    }
+    for game in combined.keys where ChannelContentService.isGeneric(game) {
+      combined[game, default: 0] *= genericWeight
+    }
+    var recurring = Set(topics.filter { strength($0.value) > 0 }.keys)
+    var followTopics: [String: Int] = [:]
+    for channel in follows where combined[channel.gameName] != nil {
+      for topic in WatchDay.topics(in: channel.title) { followTopics[topic, default: 0] += 1 }
+    }
+    recurring.formUnion(followTopics.filter { $0.value >= 2 }.keys)
+    let regulars = entries.filter { $0.creatorWeight(now: now) >= 0.5 }
+    return ChannelSignals(login: "", categoryWeights: normalize(combined), language: nil,
+      tags: [], viewerTier: medianTier(follows: follows, regulars: regulars), topics: recurring)
   }
 
   /// Scales a weight map so its strongest entry is 1.0; empty in, empty out.
@@ -242,10 +236,10 @@ final class PersonalizedRecommendationsService {
 
   /// Median concurrent-viewer count across the channels the viewer follows and
   /// watches — the audience size their recommendations should gravitate toward.
-  private static func medianTier(follows: [FollowedChannel], history: WatchHistoryService) -> Int? {
+  private static func medianTier(follows: [FollowedChannel], regulars: [WatchHistoryEntry]) -> Int? {
     var counts = follows.compactMap(\.viewerCount).filter { $0 > 0 }
-    counts.append(contentsOf: history.entries.compactMap(\.viewerCount).filter { $0 > 0 })
-    guard !counts.isEmpty else { return history.medianViewerTier }
+    counts.append(contentsOf: regulars.compactMap(\.viewerCount).filter { $0 > 0 })
+    guard !counts.isEmpty else { return nil }
     counts.sort()
     let mid = counts.count / 2
     return counts.count.isMultiple(of: 2) ? (counts[mid - 1] + counts[mid]) / 2 : counts[mid]

@@ -96,7 +96,10 @@ struct SimilarChannelsEngine {
 
     let ranking = candidates
       .map { (candidate: $0, score: score($0, against: signals, feedback: feedback)) }
-      .sorted { $0.score > $1.score }
+      .sorted {
+        if $0.score != $1.score { return $0.score > $1.score }
+        return $0.candidate.channelKey < $1.candidate.channelKey
+      }
 
     let selected = select(from: ranking, limit: resultLimit, maxPerCategory: maxPerCategory)
     let channels = selected.map { $0.candidate.asFollowedChannel }
@@ -154,13 +157,20 @@ struct SimilarChannelsEngine {
   ) -> Double {
     let category = categoryAffinity(candidate, signals)
     let language = languageMatch(candidate, signals)
-    let tags = tagOverlap(candidate, signals)
+    let tags = max(tagOverlap(candidate, signals),
+      topicMatch(title: candidate.title, tags: candidate.tags, topics: signals.topics))
     let tier = tierSimilarity(candidate, signals)
     let positive = category * categoryWeight
       + language * languageWeight
       + tags * tagWeight
       + tier * tierWeight
     return positive - titlePenalty(candidate, feedback) * titlePenaltyWeight
+  }
+
+  static func topicMatch(title: String, tags: [String], topics: Set<String>) -> Double {
+    guard !topics.isEmpty else { return 0 }
+    let words = WatchDay.topics(in: ([title] + tags).joined(separator: " "))
+    return min(1, Double(words.intersection(topics).count) / 2)
   }
 
   /// How strongly the candidate's title echoes streams the viewer rejected

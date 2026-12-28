@@ -52,6 +52,7 @@ struct PlayerView: View {
   /// of flashing a black "Loading…" screen.
   var posterURL: URL? = nil
   var initialPlatform: LivePlatform = .twitch
+  var onQualifiedWatch: (() -> Void)? = nil
   @State var showKickChannelInfo = false
   @State var showCreatorChannels = false
   @State var showMultiviewLineup = false

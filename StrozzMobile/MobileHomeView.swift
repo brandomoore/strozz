@@ -24,11 +24,12 @@ enum MobileHomeFeed: Hashable {
   static func homeChannels(follows: [FollowedChannel], watched: [FollowedChannel],
                            recommendations: [FollowedChannel], history: [WatchHistoryEntry],
                            category: TwitchCategory?) -> [FollowedChannel] {
-    let counts = Dictionary(history.map { ($0.channelKey, $0.watchCount) }, uniquingKeysWith: max)
+    let now = Date()
+    let weights = Dictionary(history.map { ($0.channelKey, $0.creatorWeight(now: now)) }, uniquingKeysWith: max)
     var seen = Set<String>()
     let familiar = (follows + watched).filter { $0.isLive && seen.insert($0.channelKey).inserted }
       .sorted {
-        let lhs = counts[$0.channelKey] ?? 0, rhs = counts[$1.channelKey] ?? 0
+        let lhs = weights[$0.channelKey] ?? 0, rhs = weights[$1.channelKey] ?? 0
         return lhs == rhs ? ($0.viewerCount ?? 0) > ($1.viewerCount ?? 0) : lhs > rhs
       }
     let discovery = recommendations.filter { $0.isLive && seen.insert($0.channelKey).inserted }
@@ -105,9 +106,12 @@ struct MobileHomeView: View {
   }
 
   private var shouldPreview: Bool { previewsEnabled && feed == .live && selectedVideo == nil }
-  private var liveCategoryID: String? { feed == .live ? category?.id : nil }
-  private var personalFeed: Bool {
+  private var liveCategoryID: String? { feed == .live && !personalFeed ? category?.id : nil }
+  private var canPersonalize: Bool {
     personalizedEnabled && (twitchAuthenticated || kick.isConnected || !history.entries.isEmpty)
+  }
+  private var personalFeed: Bool {
+    canPersonalize && (twitchAuthenticated || kick.isConnected || !personalChannels.isEmpty)
   }
   private struct PersonalizationID: Equatable {
     let account: String?
@@ -351,13 +355,13 @@ struct MobileHomeView: View {
     }
     // A changed roster already restarts the personalization task. Retry directly
     // only when there was no new input (including a failed Twitch refresh).
-    if !Task.isCancelled, personalFeed, previous == personalizationID { await refreshPersonalized() }
+    if !Task.isCancelled, canPersonalize, previous == personalizationID { await refreshPersonalized() }
     await discovery
   }
 
   private func refreshLive() async {
     async let discovery: Void = refreshDiscovery()
-    if personalFeed { await refreshPersonalized() }
+    if canPersonalize { await refreshPersonalized() }
     await discovery
   }
 
@@ -373,12 +377,12 @@ struct MobileHomeView: View {
     personalLoading = true
     personalError = nil
     defer { if refreshID == personalRefreshID { personalLoading = false } }
-    guard personalFeed, !shortcutsLoading else { return }
-    let logins = history.entries.filter { $0.platform == .twitch }
-      .sorted { ($0.watchCount, $0.lastWatchedAt) > ($1.watchCount, $1.lastWatchedAt) }
+    guard canPersonalize, !shortcutsLoading else { return }
+    let regulars = history.regulars()
+    let logins = regulars.filter { $0.platform == .twitch }
       .prefix(20).map(\.login)
     async let watched = SimilarChannelsEngine.liveChannels(forLogins: Array(logins))
-    let kickLogins = history.entries.filter { $0.platform == .kick }.prefix(20).map(\.login)
+    let kickLogins = regulars.filter { $0.platform == .kick }.prefix(20).map(\.login)
     async let watchedKick = KickDiscoveryService.loadChannels(
       kickLogins, load: { try await KickPlaybackService.channel($0) },
       isCurrent: { personalRefreshID == refreshID })
@@ -389,14 +393,14 @@ struct MobileHomeView: View {
       followedCategories: follows.isUsingDemoData || !twitchAuthenticated ? [:] : follows.followedCategories,
       followedLogins: (follows.isUsingDemoData || !twitchAuthenticated ? [] : follows.followedLogins)
         .union(kick.isConnected ? kick.directory.map { $0.followedChannel.channelKey } : []),
-      history: history, affinity: affinity.map)
+      history: history, discovery: recommendations.channels, affinity: affinity.map)
     let loaded = await watched
     let loadedKick = await watchedKick
     guard !Task.isCancelled, refreshID == personalRefreshID else { return }
     personalChannels = MobileHomeFeed.homeChannels(
       follows: allLiveFollows,
       watched: loaded + loadedKick.channels.values.map(\.followedChannel),
-      recommendations: service.channels, history: history.entries, category: nil)
+      recommendations: service.channels, history: regulars, category: nil)
     hasLoadedPersonalStreams = true
     if loadedKick.failures > 0 {
       personalError = String(localized: "Some recently watched Kick channels couldn't be refreshed.")

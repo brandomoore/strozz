@@ -9,6 +9,45 @@ enum RecommendationPreferences {
   static let enabledDefaultsKey = PersistenceKey.personalizedRecommendationsEnabled
 }
 
+/// Sampled by the players' existing one-second observers. Never credit time
+/// across suspension, stalls, source changes or an inactive player.
+struct RecommendationWatch {
+  private var key: String?
+  private var lastTick: TimeInterval?
+  private var seconds: TimeInterval = 0
+
+  mutating func qualifies(_ channelKey: String, playing: Bool,
+                          uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+    if key != channelKey {
+      self = Self()
+      key = channelKey
+    }
+    defer { lastTick = playing ? uptime : nil }
+    guard playing, let lastTick, seconds < 120 else { return false }
+    let elapsed = uptime - lastTick
+    guard elapsed > 0, elapsed < 3 else { return false }
+    seconds += elapsed
+    return seconds >= 120
+  }
+}
+
+struct WatchDay: Codable, Sendable {
+  let date: Date
+  let category: String
+  let topics: [String]
+
+  static func topics(in title: String) -> Set<String> {
+    var tokens = RecommendationFeedbackService.tokens(in: title)
+    // Short community labels are often omitted by general title tokenizers.
+    for word in title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+      if word == "rp" { tokens.insert("roleplay") }
+    }
+    if tokens.remove("speedruns") != nil { tokens.insert("speedrun") }
+    if tokens.remove("speedrunning") != nil { tokens.insert("speedrun") }
+    return tokens
+  }
+}
+
 /// One channel the viewer has watched, used purely to personalize recommendations.
 struct WatchHistoryEntry: Codable, Identifiable, Sendable {
   var id: String { channelKey }
@@ -19,8 +58,24 @@ struct WatchHistoryEntry: Codable, Identifiable, Sendable {
   var lastWatchedAt: Date
   var watchCount: Int
   var sourcePlatform: LivePlatform? = nil
+  var days: [WatchDay]? = nil
   var platform: LivePlatform { sourcePlatform ?? .twitch }
   var channelKey: String { platform == .twitch ? login.lowercased() : "\(platform.rawValue):\(login.lowercased())" }
+
+  func creatorWeight(now: Date) -> Double {
+    // Older builds stored opens, not duration or game history. Keep only a
+    // modest creator signal for repeat visits, never infer games from them.
+    guard let days else {
+      let age = max(0, now.timeIntervalSince(lastWatchedAt)) / 86400
+      return watchCount >= 3 && age < 45 ? min(2, Double(watchCount) / 4) * exp2(-age / 14) : 0
+    }
+    let dates = Set(days.map(\.date).filter { now.timeIntervalSince($0) < 60 * 86400 })
+    guard dates.count >= 2 else { return 0 }
+    return dates.reduce(0) { sum, date in
+      let age = max(0, now.timeIntervalSince(date)) / 86400
+      return sum + exp2(-age / 14)
+    }
+  }
 }
 
 /// Records which channels the viewer watches so recommendations can reflect their
@@ -34,8 +89,6 @@ struct WatchHistoryEntry: Codable, Identifiable, Sendable {
 final class WatchHistoryService {
   private let storageKey: String
   private static let maxEntries = 120
-  /// Watches this old contribute half the weight of a fresh watch.
-  private static let recencyHalfLife: TimeInterval = 14 * 24 * 3600
 
   private var storedEntries: [WatchHistoryEntry] = []
   private(set) var revision = 0
@@ -56,12 +109,11 @@ final class WatchHistoryService {
 
   /// Records a watch of `channel`. No-op when personalization is disabled or the
   /// channel has no login. Existing channels are bumped to most-recent.
-  func record(_ channel: FollowedChannel) {
+  func record(_ channel: FollowedChannel, now: Date = Date()) {
     guard isEnabled, channel.platform == .twitch || channel.platform == .kick else { return }
     let login = channel.login.lowercased()
     guard !login.isEmpty else { return }
 
-    let now = Date()
     if let index = storedEntries.firstIndex(where: { $0.channelKey == channel.channelKey }) {
       var entry = storedEntries.remove(at: index)
       entry.lastWatchedAt = now
@@ -87,6 +139,13 @@ final class WatchHistoryService {
       )
     }
 
+    let day = Calendar.current.startOfDay(for: now)
+    let category = channel.gameName.trimmingCharacters(in: .whitespacesAndNewlines)
+    var days = storedEntries[0].days ?? []
+    days.removeAll { $0.date == day && $0.category.caseInsensitiveCompare(category) == .orderedSame }
+    let topics = WatchDay.topics(in: channel.title).sorted().prefix(12)
+    days.insert(WatchDay(date: day, category: category, topics: Array(topics)), at: 0)
+    storedEntries[0].days = Array(days.prefix(24))
     if storedEntries.count > Self.maxEntries {
       storedEntries = Array(storedEntries.prefix(Self.maxEntries))
     }
@@ -104,27 +163,11 @@ final class WatchHistoryService {
     entries.filter { $0.platform == .twitch }.map(\.login)
   }
 
-  /// Category name -> recency-weighted affinity (unnormalized). Recent, repeated
-  /// watches of a category count for more, so the profile tracks current taste.
-  func categoryAffinities(now: Date = Date()) -> [String: Double] {
-    var weights: [String: Double] = [:]
-    for entry in entries {
-      let game = entry.gameName.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !game.isEmpty, game.caseInsensitiveCompare("live") != .orderedSame else { continue }
-      let age = now.timeIntervalSince(entry.lastWatchedAt)
-      let recency = pow(0.5, max(age, 0) / Self.recencyHalfLife)
-      weights[game, default: 0] += recency * Double(max(entry.watchCount, 1))
-    }
-    return weights
-  }
-
-  /// Median concurrent-viewer count across watched channels, used to favor
-  /// similarly-sized peers when ranking recommendations.
-  var medianViewerTier: Int? {
-    let counts = entries.compactMap(\.viewerCount).filter { $0 > 0 }.sorted()
-    guard !counts.isEmpty else { return nil }
-    let mid = counts.count / 2
-    return counts.count.isMultiple(of: 2) ? (counts[mid - 1] + counts[mid]) / 2 : counts[mid]
+  func regulars(now: Date = Date()) -> [WatchHistoryEntry] {
+    entries.map { (entry: $0, weight: $0.creatorWeight(now: now)) }
+      .filter { $0.weight >= 0.5 }
+      .sorted { ($0.weight, $0.entry.lastWatchedAt) > ($1.weight, $1.entry.lastWatchedAt) }
+      .map(\.entry)
   }
 
   // MARK: - Persistence (local UserDefaults only)
@@ -136,7 +179,7 @@ final class WatchHistoryService {
   }
 
   /// Serial queue so JSON encoding and the UserDefaults write happen off the
-  /// main thread (record() runs at playback start) while preserving write order.
+  /// main thread while preserving write order.
   private static let persistQueue = DispatchQueue(
     label: "com.thatcube.Strozz.watchHistory.persist", qos: .utility)
 

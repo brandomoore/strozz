@@ -239,7 +239,7 @@ struct MobileRootView: View {
         returnRefresh.refreshThumbnails()
       }
     }
-    .task(id: playback.channel?.channelKey) { await playback.trackWatch(auth: auth, rewards: rewards) }
+    .task(id: playback.channel?.channelKey) { await playback.trackWatch(auth: auth, rewards: rewards, history: history) }
   }
 
   @ViewBuilder
@@ -268,7 +268,6 @@ struct MobileRootView: View {
       if tab == 0 { homeProfile = channel } else { browseProfile = channel }
       return
     }
-    history.record(channel)
     playback.select(channel)
   }
 }

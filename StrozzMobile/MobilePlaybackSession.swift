@@ -209,8 +209,15 @@ final class MobilePlaybackSession: NSObject, @preconcurrency AVPictureInPictureC
     }
   }
 
-  func trackWatch(auth: TwitchAuthSession, rewards: TwitchWatchRewardsSession) async {
-    while !Task.isCancelled, channel != nil {
+  func trackWatch(auth: TwitchAuthSession, rewards: TwitchWatchRewardsSession, history: WatchHistoryService) async {
+    var watch = RecommendationWatch()
+    while !Task.isCancelled, let channel {
+      let playing = (phase == .active || pictureInPictureState == .active)
+        && model.player.timeControlStatus == .playing && !model.isLoading && !model.isOffline
+        && model.mode != .chatOnly && history.isEnabled
+      if watch.qualifies(model.source.id, playing: playing) {
+        history.record(model.presentationChannel(fallback: channel))
+      }
       #if DEBUG
       recordVideoDiagnostics()
       #endif

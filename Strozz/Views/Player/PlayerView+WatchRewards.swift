@@ -46,8 +46,17 @@ extension PlayerView {
   }
 
   func monitorWatchRewards() async {
+    var watch = RecommendationWatch()
     while !Task.isCancelled {
       updateWatchRewards()
+      if let onQualifiedWatch {
+        let target = currentLiveTarget
+        let playing = target.platform == initialPlatform && target.channel.lowercased() == channel.lowercased()
+          && !isVOD && !isMultiviewBrowsing && !isSleeping && !isOffline && !isLoading
+          && channelPageTarget == nil && UIApplication.shared.applicationState == .active
+          && player.timeControlStatus == .playing && environment.watchHistory.isEnabled
+        if watch.qualifies(target.id, playing: playing) { onQualifiedWatch() }
+      }
       do { try await Task.sleep(for: .seconds(1)) }
       catch { break }
     }

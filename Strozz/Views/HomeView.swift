@@ -429,11 +429,6 @@ struct HomeView: View {
     .onChange(of: deepLinkRouter.pendingChannelLogin) { _, login in
       openDeepLinkedChannelIfNeeded(login)
     }
-    .onChange(of: selectedChannel) { _, channel in
-      // Single funnel for every play (Following, recommendations, Browse, Search,
-      // channel page, deep links) — record it for on-device personalization.
-      if let channel { watchHistory.record(channel) }
-    }
     .onChange(of: isPresentingPlayer) { _, isPlaying in
       if isPlaying { playbackReturnRefresh.cancelRefresh() }
     }
@@ -465,7 +460,7 @@ struct HomeView: View {
       startPendingMultiview()
     }) { channel in
       PlayerView(channel: channel.login, auth: auth, goLive: goLive, posterURL: channel.thumbnailURL,
-        initialPlatform: channel.platform)
+        initialPlatform: channel.platform, onQualifiedWatch: { watchHistory.record(channel) })
         .environment(\.themePalette, resolvedPalette)
     }
     .fullScreenCover(item: $channelPageTarget, onDismiss: {
@@ -544,6 +539,8 @@ struct HomeView: View {
         for: proxy.size.width,
         trailingSafeArea: proxy.safeAreaInsets.trailing
       )
+      let viewport = proxy.frame(in: .global).insetBy(
+        dx: -max(proxy.safeAreaInsets.leading, proxy.safeAreaInsets.trailing), dy: 0)
 
       ScrollView(.vertical, showsIndicators: false) {
         LazyVStack(alignment: .leading, spacing: 72) {
@@ -614,6 +611,7 @@ struct HomeView: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .scrollClipDisabled()
+      .environment(\.liveThumbnailViewport, viewport)
     }
   }
 
@@ -651,7 +649,6 @@ struct HomeView: View {
 
   private func playYouTube(_ channel: FollowedChannel) {
     guard let videoID = channel.youtube?.videoID else { return }
-    watchHistory.record(channel)
     youtubePlayback = YouTubePlaybackTarget(
       videoID: videoID,
       title: channel.displayName)
@@ -845,6 +842,7 @@ struct HomeView: View {
       followedLogins: (StreamPlatformPreferences.shared.selection.includesTwitch ? follows.followedLogins : [])
         .union(kick.isConnected ? kick.directory.map { $0.followedChannel.channelKey } : []),
       history: watchHistory,
+      discovery: recommendations.channels,
       feedback: feedback.snapshot,
       affinity: affinity.snapshot
     )

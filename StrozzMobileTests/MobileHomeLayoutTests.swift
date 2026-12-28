@@ -295,7 +295,7 @@ final class MobileHomeLayoutTests: XCTestCase {
   }
 
   func testHomePrioritizesMostWatchedAndFollowsBeforeDiscoveryWithoutDuplicates() {
-    let date = Date(timeIntervalSince1970: 100)
+    let date = Date()
     let history = [
       WatchHistoryEntry(login: "favorite", displayName: "Favorite", gameName: "Chat", viewerCount: nil,
                         lastWatchedAt: date, watchCount: 10),

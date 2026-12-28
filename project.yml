@@ -165,6 +165,7 @@ targets:
     sources:
       - path: StrozzMobileTests
       - path: StrozzTests/PlaybackPresentationStateTests.swift
+      - path: StrozzTests/PersonalizedRecommendationsTests.swift
       - path: StrozzTests/PlaybackTelemetryTests.swift
       - path: StrozzTests/PlaybackTelemetryRemoteTests.swift
       - path: StrozzTests/PlaybackTelemetrySentryTests.swift

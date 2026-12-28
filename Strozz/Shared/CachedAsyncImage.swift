@@ -140,6 +140,7 @@ enum LiveThumbnailPolicy {
 
 extension EnvironmentValues {
   @Entry var liveThumbnailRefreshEnabled = true
+  @Entry var liveThumbnailViewport: CGRect?
 }
 
 private struct ThumbnailRefresh: Equatable {
@@ -160,6 +161,7 @@ struct LiveThumbnail<Content: View, Placeholder: View>: View {
   @Environment(PlaybackReturnRefreshCoordinator.self) private var returnRefresh: PlaybackReturnRefreshCoordinator?
   @Environment(\.scenePhase) private var phase
   @Environment(\.liveThumbnailRefreshEnabled) private var refreshEnabled
+  @Environment(\.liveThumbnailViewport) private var viewport
   @State private var visible = false
   @State private var picture: (url: URL, image: Image)?
 
@@ -215,7 +217,16 @@ struct LiveThumbnail<Content: View, Placeholder: View>: View {
           }
         }
       }
-      .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+      .onScrollVisibilityChange(threshold: 0.01) {
+        if viewport == nil { visible = $0 }
+      }
+      .onGeometryChange(for: Bool.self) { [viewport] proxy in
+        // Home intentionally shows the next card past the scroll view's safe area.
+        guard let viewport else { return false }
+        return viewport.intersects(proxy.frame(in: .global))
+      } action: { intersects in
+        if viewport != nil { visible = intersects }
+      }
     }
   }
 }

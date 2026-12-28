@@ -104,9 +104,13 @@ The feature list below describes the Apple TV app. See
   loading. Home fetches live feeds in parallel and shows the first rows together.
   Existing cards stay visible during refresh, and Home's
   horizontal rails keep their space even when a result is empty.
-- **Recommendations you control.** Optional personalized picks built from
-  on-device watch history and your followed categories — or anonymous trending
-  when you're signed out or have it turned off.
+- **Recommendations you control.** Discover live creators related to your
+  regulars and follows, including people playing different games. Strozz also
+  matches recurring stream topics and categories. Live viewing starts counting
+  after two minutes of playback. Watching several channels at one event on the
+  same day counts as one day of interest, not a lasting preference. Viewing
+  days and title keywords stay on this device. You can clear history or turn
+  personalization off in Settings.
 - **Browse and search.** Browse Twitch and Kick streams together or choose
   **All**, **Twitch**, or **Kick**. Explore categories and search channels.
 - **Channel pages.** Top clips, past broadcasts, and similar channels for every

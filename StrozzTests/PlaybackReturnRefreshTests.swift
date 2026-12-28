@@ -15,22 +15,29 @@ final class PlaybackReturnRefreshTests: XCTestCase {
       URL(string: "https://web.kick.com/api/v1/channels/123/thumbnail.jpeg?height=720")!,
     ]
     var requests: [URLRequest] = []
-    let row = ScrollView(.horizontal) {
-      HStack {
-        ForEach(urls, id: \.self) { url in
-          LiveThumbnail(url: url, load: { request in
-            requests.append(request)
-            return UIImage(systemName: "circle")!
+    let row = GeometryReader { proxy in
+      ScrollView(.horizontal) {
+        HStack(spacing: 0) {
+          ForEach(urls, id: \.self) { url in
+            LiveThumbnail(url: url, load: { request in
+              requests.append(request)
+              return UIImage()
+            }) { $0.resizable() } placeholder: { Color.clear }
+            .frame(width: 240, height: 135)
+          }
+          Color.clear.frame(width: 5000, height: 135)
+          LiveThumbnail(url: urls[0], load: { _ in
+            XCTFail("An offscreen card should not request a preview")
+            return UIImage()
           }) { $0.resizable() } placeholder: { Color.clear }
           .frame(width: 240, height: 135)
         }
-        Color.clear.frame(width: 5000, height: 135)
-        LiveThumbnail(url: urls[0], load: { _ in
-          XCTFail("An offscreen card should not request a preview")
-          return UIImage()
-        }) { $0.resizable() } placeholder: { Color.clear }
-        .frame(width: 240, height: 135)
       }
+      // Only 12 points of the second card are visible beyond the safe area.
+      .frame(width: 240)
+      .scrollClipDisabled()
+      .environment(\.liveThumbnailViewport, CGRect(
+        origin: proxy.frame(in: .global).origin, size: CGSize(width: 252, height: 135)))
     }
     .environment(coordinator)
     .environment(\.scenePhase, .active)

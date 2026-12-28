@@ -51,8 +51,7 @@ struct MultiviewPlayerView: View {
   /// Shared account context for each retained normal-player instance.
   let auth: TwitchAuthSession
   let goLive: GoLiveWatcher?
-  /// Called when a pane is escalated to the full player, so the host can record
-  /// it in watch history. Expansion resizes the existing player in place.
+  /// Only sustained viewing of an expanded pane counts toward recommendations.
   var onWatch: (FollowedChannel) -> Void
 
   @Environment(\.dismiss) private var dismiss
@@ -322,7 +321,8 @@ struct MultiviewPlayerView: View {
 
   private func paneView(_ pane: MultiviewPane, style: MultiviewPaneTile.Style) -> some View {
     PlayerView(channel: pane.channel.login, auth: auth, goLive: goLive,
-      posterURL: pane.channel.thumbnailURL, initialPlatform: pane.channel.platform, model: pane.model)
+      posterURL: pane.channel.thumbnailURL, initialPlatform: pane.channel.platform,
+      onQualifiedWatch: { onWatch(pane.channel) }, model: pane.model)
     .clipShape(RoundedRectangle(
       cornerRadius: pane.presentation.isExpanded ? 0 : MultiviewGeometry.videoCornerRadius, style: .continuous))
     .accessibilityElement(children: .contain)
@@ -460,7 +460,6 @@ struct MultiviewPlayerView: View {
 
   /// Expand the already-playing pane; no new player or modal cover is created.
   private func escalate(_ pane: MultiviewPane) {
-    onWatch(pane.channel)
     controller.expand(pane.id)
   }
 
