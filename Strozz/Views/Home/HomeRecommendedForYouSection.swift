@@ -20,18 +20,7 @@ struct HomeRecommendedForYouSection: View {
       let channels = waitingForRoster ? [] : environment.kickDiscovery.mergedRecommendations(
         personalized.channels, blocked: environment.feedback.blockedLogins, includeNew: false)
       VStack(alignment: .leading, spacing: 2) {
-        HStack {
-          Text("Recommended for you")
-            .font(.system(size: 32, weight: .bold))
-            .accessibilityAddTraits(.isHeader)
-
-          if personalized.isLoading {
-            ProgressView()
-              .scaleEffect(0.85)
-          }
-
-          Spacer()
-        }
+        HomeRailTitle(title: Text("Recommended for you"), isLoading: personalized.isLoading)
 
         if channels.isEmpty {
           HomeStreamRailPlaceholder(

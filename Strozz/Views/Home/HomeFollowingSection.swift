@@ -25,15 +25,8 @@ struct HomeFollowingSection: View {
     let notice = onSignIn == nil ? errorMessage : String(localized: "Reconnect Twitch to see the channels you follow.")
     VStack(alignment: .leading, spacing: 2) {
       HStack {
-        Text(isUsingDemoData ? "Trending" : "Following")
-          .font(.system(size: 32, weight: .bold))
-          .accessibilityAddTraits(.isHeader)
+        HomeRailTitle(title: Text(isUsingDemoData ? "Trending" : "Following"), isLoading: isLoading)
           .accessibilityIdentifier("following-title")
-
-        if isLoading {
-          ProgressView()
-            .scaleEffect(0.85)
-        }
 
         Spacer()
 

@@ -24,6 +24,24 @@ struct HomeRailStyle {
   }
 }
 
+struct HomeRailTitle: View {
+  let title: Text
+  let isLoading: Bool
+
+  var body: some View {
+    HStack(spacing: 6) {
+      title
+        .font(.system(size: 32, weight: .bold))
+        .accessibilityAddTraits(.isHeader)
+      if isLoading {
+        ProgressView()
+          .fixedSize()
+          .scaleEffect(0.85)
+      }
+    }
+  }
+}
+
 /// Plozz-style horizontal rail: the rail itself remains clipped so tvOS keeps
 /// correct first/last-card scroll positions, while in-clip padding preserves the
 /// focused card's halo and shadow.

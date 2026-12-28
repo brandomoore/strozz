@@ -29,18 +29,7 @@ struct HomeTopStreamsSection: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      HStack {
-        Text("Top streams")
-          .font(.system(size: 32, weight: .bold))
-          .accessibilityAddTraits(.isHeader)
-
-        if recommendations.isLoading {
-          ProgressView()
-            .scaleEffect(0.85)
-        }
-
-        Spacer()
-      }
+      HomeRailTitle(title: Text("Top streams"), isLoading: recommendations.isLoading)
 
       if channels.isEmpty {
         HomeStreamRailPlaceholder(

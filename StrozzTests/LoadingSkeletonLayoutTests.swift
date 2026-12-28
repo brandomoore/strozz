@@ -4,6 +4,18 @@ import XCTest
 
 @MainActor
 final class LoadingSkeletonLayoutTests: XCTestCase {
+  func testLoadingIndicatorStaysBesideRailTitleOnWideRows() {
+    let proposal = CGSize(width: 1800, height: 100)
+    let title = Text("Following")
+    let idle = UIHostingController(rootView: HomeRailTitle(title: title, isLoading: false))
+    let loading = UIHostingController(rootView: HomeRailTitle(title: title, isLoading: true))
+    let spinner = UIHostingController(rootView: ProgressView().fixedSize())
+    let extraWidth = loading.sizeThatFits(in: proposal).width - idle.sizeThatFits(in: proposal).width
+    let gap = extraWidth - spinner.sizeThatFits(in: proposal).width
+    XCTAssertGreaterThanOrEqual(gap, 0)
+    XCTAssertLessThanOrEqual(gap, 8)
+  }
+
   func testStreamSkeletonsMatchCardsAcrossSizesAndPresentations() throws {
     let suiteName = "skeleton-tests-\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
