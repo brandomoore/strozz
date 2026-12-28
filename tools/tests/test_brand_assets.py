@@ -27,8 +27,7 @@ class BrandAssetsTests(unittest.TestCase):
     def test_tv_mark_is_centered_with_safe_margins(self):
         logo = brand_assets.render_logo(1024, 1024, hide="background")
         logo = logo.crop(logo.getbbox())
-        layer = brand_assets.centered_logo(logo, 400, 240, brand_assets.ICON_LOGO_FRACTION,
-                                           baseline=brand_assets.ICON_BASELINE)
+        layer = brand_assets.centered_logo(logo, 400, 240, brand_assets.ICON_LOGO_FRACTION)
         left, top, right, bottom = layer.getbbox()
         self.assertAlmostEqual(right - left, 234, delta=6)
         self.assertGreaterEqual(left, 30)
@@ -78,7 +77,9 @@ class BrandAssetsTests(unittest.TestCase):
                         # The rightmost z has no ascender or descender.
                         body = ink[:, 2 * image.width // 3:].any(axis=1)
                         self.assertAlmostEqual(body.sum(), 90 * image.width / 800, delta=1)
-                        self.assertAlmostEqual(np.flatnonzero(body)[-1] + 1, 278 * image.height / 480, delta=1)
+                        rows, columns = np.nonzero(ink)
+                        self.assertAlmostEqual(rows.min() + rows.max() + 1, image.height, delta=1)
+                        self.assertAlmostEqual(columns.min() + columns.max() + 1, image.width, delta=1)
                     if any(key in str(relative) for key in ("Back.imagestacklayer", "Top Shelf Image", "StrozzLogo")):
                         self.assertEqual(image.mode, "RGB", str(relative))
                     else:

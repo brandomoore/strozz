@@ -802,8 +802,8 @@ letters proportionally with Lanczos. The transparent splash uses 90% of its
 width. The tvOS icon matches Plozz's lowercase letter height (90 px on an
 800 × 480 tile), not its total width. Strozz's 832-unit wordmark has a 160-unit
 lowercase body excluding the tall `t`, so its width is 90 × 832 / 160 = 468 px
-(58.5%). Align the baseline to Plozz at y = 278 of 480 instead of centering
-the tall `t` vertically. The front layer sits above a blurred shadow and opaque purple
+(58.5%). Center the full wordmark, including the tall `t`, on both axes.
+The front layer sits above a blurred shadow and opaque purple
 back layer. Both Top Shelf banners use a wordmark 1.25 times the banner height
 in width. Adjust those proportions in `tools/generate_brand_assets.py`.
 

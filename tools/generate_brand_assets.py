@@ -17,7 +17,6 @@ ASSETS = ROOT / "Strozz/Assets.xcassets"
 # Plozz's lowercase body is 90 px on an 800 px tile. Strozz is 832 units wide
 # with a 160-unit body; the taller t is not part of that measurement.
 ICON_LOGO_FRACTION = (90 / 800) * (832 / 160)
-ICON_BASELINE = 278 / 480
 TOP_SHELF_LOGO_FRACTION = 1.25  # relative to banner height
 
 
@@ -37,12 +36,11 @@ def background(width, height):
     return render_logo(width, height, hide="wordmark")
 
 
-def centered_logo(logo: Image.Image, width: int, height: int, fraction: float, *, baseline=None) -> Image.Image:
+def centered_logo(logo: Image.Image, width: int, height: int, fraction: float) -> Image.Image:
     layer = Image.new("RGBA", (width, height))
     target = round(width * fraction)
     mark = logo.resize((target, round(target * logo.height / logo.width)), Image.Resampling.LANCZOS)
-    top = (height - mark.height) // 2 if baseline is None else round(height * baseline) - mark.height
-    layer.alpha_composite(mark, ((width - mark.width) // 2, top))
+    layer.alpha_composite(mark, ((width - mark.width) // 2, (height - mark.height) // 2))
     return layer
 
 
@@ -65,7 +63,7 @@ def generate(assets: Path = ASSETS) -> list[Path]:
     brand = assets / "AppIcon.brandassets"
 
     def front(w, h):
-        return centered_logo(logo, w, h, ICON_LOGO_FRACTION, baseline=ICON_BASELINE)
+        return centered_logo(logo, w, h, ICON_LOGO_FRACTION)
 
     def shadow(w, h):
         mask = front(w, h).getchannel("A").filter(ImageFilter.GaussianBlur(w * 0.018))
