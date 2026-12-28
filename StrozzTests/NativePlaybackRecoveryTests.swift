@@ -404,6 +404,49 @@ final class NativeRecoveryIntegrationTests: XCTestCase {
     }
   }
 
+  func testSuspendedStreamThatEndedShowsOfflineInsteadOfRetry() async {
+    await withModel(loadStreamStatus: { _ in .offline }) { model, view in
+      view.suspendNativePlayback()
+      view.refreshNativeAfterSuspension { throw PlaybackError.offline }
+      await model.nativeRefreshTask?.value
+      XCTAssertTrue(model.isOffline)
+      XCTAssertFalse(model.isLoading)
+      XCTAssertFalse(model.nativeNeedsRefresh)
+      XCTAssertNil(model.errorMessage)
+    }
+  }
+
+  func testSuspendedStreamStatusCannotReplaceAnotherChannel() async {
+    let gate = OfflineStatusReplyGate()
+    await withModel(loadStreamStatus: { _ in await gate.load() }) { model, view in
+      view.suspendNativePlayback()
+      view.refreshNativeAfterSuspension { throw PlaybackError.http(404) }
+      let refresh = model.nativeRefreshTask
+      for _ in 0..<100 {
+        if await gate.isWaiting { break }
+        try? await Task.sleep(for: .milliseconds(5))
+      }
+      let waiting = await gate.isWaiting
+      XCTAssertTrue(waiting)
+      model.activeChannel = "replacement"
+      await gate.reply(.offline)
+      await refresh?.value
+      XCTAssertFalse(model.isOffline)
+      XCTAssertNil(model.errorMessage)
+    }
+  }
+
+  func testFailedInitialResolveChecksStatusEvenForHTTPError() async {
+    let model = PlayerModel(loadStreamStatus: { _ in .offline },
+                            resolveLivePlayback: { _ in throw PlaybackError.http(404) })
+    model.activeChannel = "fixture"
+    model.player.isMuted = true
+    let view = PlayerView(channel: "fixture", auth: TwitchAuthSession(), model: model)
+    await view.load(maxAttempts: 1)
+    XCTAssertTrue(model.isOffline)
+    XCTAssertNil(model.errorMessage)
+  }
+
   func testPermanentForegroundResolveErrorsDoNotRetry() async {
     let errors: [Error] = [PlaybackError.http(401), PlaybackError.offline,
       URLError(.serverCertificateUntrusted), URLError(.cancelled)]
@@ -419,6 +462,8 @@ final class NativeRecoveryIntegrationTests: XCTestCase {
         XCTAssertEqual(resolves, 1)
         XCTAssertTrue(model.nativeRecovery.attempts.isEmpty)
         XCTAssertNotNil(model.errorMessage)
+        XCTAssertFalse(model.isOffline)
+        XCTAssertNotEqual(model.errorMessage, PlaybackError.offline.localizedDescription)
         XCTAssertNil(model.nativeHLS)
       }
     }

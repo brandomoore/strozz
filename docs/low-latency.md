@@ -176,6 +176,9 @@ paused/rewound playback remain available. The offline state replaces an
 unplayable item, the drained live edge (at most 150 ms buffered), or a confirmed
 play-to-end notification, subject to playback intent; TV raid handling retains
 precedence. Pending source recovery is invalidated before presenting offline.
+On TV, a failed live load or foreground source refresh checks the current
+channel before showing a playback error. Confirmed endings show Offline and
+View Channel, without Try Again. A failed lookup alone never confirms an ending.
 `broadcast_status_updated` records the evidence separately from transport and
 decoder failures. This does not change retry limits or provide automatic fallback
 to the standard player.

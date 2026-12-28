@@ -230,13 +230,12 @@ extension PlayerView {
 
     // An unavailable HLS playlist can mean expired media, not an ended stream.
     // Only a successful live-status lookup may label the channel offline.
-    let resolvedOffline = (lastError as? PlaybackError) == .offline
-      || (lastError as? KickPlaybackService.Failure) == .offline
-    if resolvedOffline || lastError == nil || lastError is LoadTimeoutError {
+    if !isVOD {
+      let target = currentLiveTarget
       let status = await loadCurrentStreamStatus(activeChannel)
       guard !Task.isCancelled, telemetrySessionID == model.playbackTelemetry.sessionID,
         loadingChannel == activeChannel, sourceGeneration == model.altRecovery.generation,
-        !isUsingAltSource else { return }
+        !isUsingAltSource, !isVOD, backgroundedAt == nil, target == currentLiveTarget else { return }
       recordPlaybackEvent(
         "stream_status_checked",
         attributes: ["status": status.rawValue, "reason": "load_failed"]
@@ -247,10 +246,7 @@ extension PlayerView {
       }
     }
 
-    let fallback = "Failed to load stream (\(reason))."
-    errorMessage = resolvedOffline
-      ? String(localized: "Couldn't load the live video. Please try again.")
-      : (lastError?.localizedDescription ?? fallback)
+    errorMessage = liveLoadErrorMessage(lastError, reason: reason)
     isLoading = false
     recordPlaybackEvent(
       "load_failed",
@@ -258,6 +254,13 @@ extension PlayerView {
       attributes: PlaybackTelemetryRecorder.errorAttributes(lastError).merging(["reason": reason]) { _, new in new },
       counters: ["attempts": maxAttempts]
     )
+  }
+
+  private func liveLoadErrorMessage(_ error: Error?, reason: String) -> String {
+    if (error as? PlaybackError) == .offline || (error as? KickPlaybackService.Failure) == .offline {
+      return String(localized: "Couldn't load the live video. Please try again.")
+    }
+    return error?.localizedDescription ?? "Failed to load stream (\(reason))."
   }
 
   func resolvePlaybackWithTimeout() async throws -> StreamPlayback {
@@ -635,6 +638,7 @@ extension PlayerView {
     let generation = model.nativeGeneration
     let sessionID = model.playbackTelemetry.sessionID
     let channel = activeChannel
+    let target = currentLiveTarget
     let initialPosition = model.nativeResumePosition
     let initialIntent = model.nativePositionIntent
     let initiallyPaused = isUserPaused
@@ -646,6 +650,7 @@ extension PlayerView {
         !Task.isCancelled && model.nativeNeedsRefresh && generation == model.nativeGeneration
           && sessionID == model.playbackTelemetry.sessionID && channel == activeChannel
           && backgroundedAt == nil && !isUsingAltSource && !isVOD && !model.mediaServicesUnavailable
+          && target == currentLiveTarget
       }
       var resolutionAttempt = 0
       let resolutionStarted = ProcessInfo.processInfo.systemUptime
@@ -707,7 +712,15 @@ extension PlayerView {
         }
       } catch {
         guard isCurrentRefresh() else { return }
-        errorMessage = error.localizedDescription
+        let status = await loadCurrentStreamStatus(channel)
+        guard isCurrentRefresh() else { return }
+        recordPlaybackEvent("stream_status_checked",
+          attributes: ["status": status.rawValue, "reason": "native_refresh_failed"])
+        if status == .offline {
+          presentOfflineState()
+          return
+        }
+        errorMessage = liveLoadErrorMessage(error, reason: reason)
         isLoading = false
         recordPlaybackEvent("native_hls_resume_failed", level: .error,
           attributes: PlaybackTelemetryRecorder.errorAttributes(error).merging(["reason": reason]) { _, new in new },
@@ -1562,21 +1575,6 @@ extension PlayerView {
     errorMessage = nil
     isOffline = true
     if !isMultiviewCompact { focus = .offlineViewChannel }
-  }
-
-  /// Re-attempts playback from the offline empty state (e.g. the streamer just
-  /// came back). `load()` clears `isOffline` and re-confirms offline on failure.
-  func retryFromOffline() {
-    guard !isLoading else { return }
-    isOffline = false
-    Task {
-      async let metadataTask: Void = refreshChannelMetadata()
-      await load(reason: "offline retry")
-      _ = await metadataTask
-      if !isOffline, errorMessage == nil {
-        focus = .video
-      }
-    }
   }
 
   /// Exponential moving average of the raw latency estimate so the on-screen

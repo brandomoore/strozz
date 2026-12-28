@@ -616,7 +616,7 @@ struct PlayerView: View {
   // can't land focus on it and traps on a neighbor.
   enum Focusable: Hashable {
     case video, streamInfo, quality, rewards, multiview, chatToggle, chatInput, errorBack, audioResume, nativeRetry
-    case offlineViewChannel, offlineTryAgain
+    case offlineViewChannel
     case chatSend
     /// VOD-only: invisible target inside the chat pane that holds focus while the
     /// viewer pauses/scrolls chat replay (reached by pressing right off the

@@ -464,8 +464,7 @@ extension PlayerView {
   /// offline the bottom controls (and `.chatToggle`) aren't rendered — the
   /// offline empty state is shown instead — so revealing controls would focus a
   /// target that doesn't exist and trap focus on the composer. Return to the
-  /// offline state's "Try Again" button, which is the control adjacent to the
-  /// chat pane, so a subsequent right-press hops straight back into chat.
+  /// offline state's View Channel button instead.
   func exitChatComposerLeft() {
     // While actively scrolling, the chat list traps focus on the composer
     // (see the `isChatScrolling` focus guard in the body's onChange(of: focus)).
@@ -475,7 +474,7 @@ extension PlayerView {
     // or scrolling down to the live bottom, which returns focus to the composer.
     if isChatScrolling { return }
     if isOffline {
-      focus = .offlineTryAgain
+      focus = .offlineViewChannel
     } else {
       revealControls(preferredFocus: .chatToggle)
     }

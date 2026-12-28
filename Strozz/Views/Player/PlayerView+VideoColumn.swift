@@ -287,50 +287,20 @@ extension PlayerView {
             .multilineTextAlignment(.center)
         }
 
-        HStack(spacing: 20) {
-          Button {
-            presentChannelPage()
-          } label: {
-            Label("View Channel", systemImage: "play.rectangle.on.rectangle")
-              .font(.headline)
-              .padding(.horizontal, 10)
-          }
-          .buttonStyle(.borderedProminent)
-          .tint(ThemePalette.brandPurple)
-          .focused($focus, equals: .offlineViewChannel)
-          .onMoveCommand { direction in
-            if direction == .right { focus = .offlineTryAgain }
-          }
-
-          Button {
-            retryFromOffline()
-          } label: {
-            Label("Try Again", systemImage: "arrow.clockwise")
-              .font(.headline)
-              .padding(.horizontal, 10)
-          }
-          .StrozzControlButtonStyle()
-          .focused($focus, equals: .offlineTryAgain)
-          .onMoveCommand { direction in
-            switch direction {
-            case .left:
-              focus = .offlineViewChannel
-            case .right:
-              // Deliberate exit out of the focus section into chat, mirroring
-              // the control row's chat-toggle button.
-              if showChat { focus = chatFocusAnchor }
-            default:
-              break
-            }
-          }
+        Button {
+          presentChannelPage()
+        } label: {
+          Label("View Channel", systemImage: "play.rectangle.on.rectangle")
+            .font(.headline)
+            .padding(.horizontal, 10)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(ThemePalette.brandPurple)
+        .focused($focus, equals: .offlineViewChannel)
+        .onMoveCommand { direction in
+          if direction == .right && showChat { focus = chatFocusAnchor }
         }
         .padding(.top, 8)
-        // Group the two buttons as one focus section so the full-height chat
-        // pane (a strong geometric focus magnet) can't out-pull the adjacent
-        // Try Again button. Within the section the explicit move handlers above
-        // step View Channel -> Try Again, and only a right-press from Try Again
-        // exits into chat. Mirrors the bottom control row's focus corralling.
-        .focusSection()
       }
       .frame(maxWidth: 760)
       .padding(48)
