@@ -1,9 +1,69 @@
+import SwiftUI
 import XCTest
 
 @testable import Strozz
 
 @MainActor
 final class PlaybackReturnRefreshTests: XCTestCase {
+  func testReturningRefreshesEachVisibleStreamWithoutWaitingForHomeMetadata() async throws {
+    let coordinator = PlaybackReturnRefreshCoordinator()
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    let urls = [
+      URL(string: "https://static-cdn.jtvnw.net/previews-ttv/live_user_other-640x360.jpg")!,
+      URL(string: "https://web.kick.com/api/v1/channels/123/thumbnail.jpeg?height=720")!,
+    ]
+    var requests: [URLRequest] = []
+    let row = ScrollView(.horizontal) {
+      HStack {
+        ForEach(urls, id: \.self) { url in
+          LiveThumbnail(url: url, load: { request in
+            requests.append(request)
+            return UIImage(systemName: "circle")!
+          }) { $0.resizable() } placeholder: { Color.clear }
+          .frame(width: 240, height: 135)
+        }
+        Color.clear.frame(width: 5000, height: 135)
+        LiveThumbnail(url: urls[0], load: { _ in
+          XCTFail("An offscreen card should not request a preview")
+          return UIImage()
+        }) { $0.resizable() } placeholder: { Color.clear }
+        .frame(width: 240, height: 135)
+      }
+    }
+    .environment(coordinator)
+    .environment(\.scenePhase, .active)
+    let host = UIHostingController(rootView: row)
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+      previous?.makeKey()
+    }
+    host.view.layoutIfNeeded()
+    for _ in 0..<100 where requests.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+    let first = requests
+    requests.removeAll()
+    let gate = RefreshGate()
+    let started = expectation(description: "Home refresh started")
+    coordinator.playerDidDismiss {
+      started.fulfill()
+      await gate.wait()
+    }
+    await fulfillment(of: [started], timeout: 2)
+    for _ in 0..<100 where requests.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+    gate.resume()
+    await coordinator.inFlight?.value
+    XCTAssertEqual(first.count, 2)
+    XCTAssertEqual(requests.count, 2)
+    XCTAssertTrue(requests.allSatisfy { $0.cachePolicy == .reloadIgnoringLocalCacheData })
+    XCTAssertTrue(requests.contains { $0.url == urls[1] })
+    let twitch = try XCTUnwrap(requests.first { $0.url?.host == urls[0].host })
+    XCTAssertFalse(first.contains { $0.url == twitch.url })
+  }
+
   func testHomeOnlyPlaybackRefreshesAfterDismissal() async {
     let coordinator = PlaybackReturnRefreshCoordinator()
     var refreshes = 0

@@ -129,6 +129,7 @@ struct HomeView: View {
     ZStack {
       homeContent
         .environment(\.streamPreviewsEnabled, !isPresentingPlayer)
+        .environment(\.liveThumbnailRefreshEnabled, !isPresentingPlayer)
         .opacity(multiview.isShowingPlayback ? 0 : 1)
         .disabled(multiview.isShowingPlayback)
         .accessibilityHidden(multiview.isShowingPlayback)

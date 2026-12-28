@@ -162,6 +162,7 @@ struct MobileRootView: View {
     let isTablet = UIDevice.current.userInterfaceIdiom == .pad
     let showsSidebar = isTablet && horizontalSizeClass == .regular && sidebarVisibility != .detailOnly
     browsingContent(previewsEnabled: previewsEnabled, isTablet: isTablet, showsSidebar: showsSidebar)
+    .environment(\.liveThumbnailRefreshEnabled, !playback.isExpanded)
     .allowsHitTesting(!playback.isExpanded)
     .accessibilityHidden(playback.isExpanded)
     .overlay {

@@ -879,10 +879,10 @@ playback retries; changing channels clears it before fetching the new metadata.
 Closing a live player or channel page refreshes the Home rails and the originating
 Following, category, or search list. Returning from a category also refreshes
 Browse/Search, and returning from a recording refreshes its channel page.
-Live thumbnails refresh without replacing card identities. When you leave a
-stream at the live edge, its card can show the last video frame for one minute
-instead of a delayed provider preview. Only one small image is kept in memory;
-paused or rewound video, recordings and audio-only playback don't supply frames.
+Visible live cards request fresh thumbnails as soon as you return and every
+30 seconds while browsing. The previous picture stays visible until the new
+one arrives. Providers may update their source images less often. Thumbnail
+refreshes pause behind full-screen playback and don't replace card identities.
 The same return-refresh behavior covers iPhone/iPad Home, Browse, categories,
 and channel profiles. Stream-card identity follows the streamer, not the
 broadcast ID or ranking, so tvOS can retain focus through live-status updates

@@ -417,11 +417,6 @@ final class MobilePlaybackModel {
     if nativeFailure == nil { load(position: position) }
   }
 
-  func captureReturnThumbnail(for channel: FollowedChannel) {
-    guard isActive, followsLive, !isPaused, !isLoading, !isOffline, mode == .video else { return }
-    PlaybackReturnThumbnail.shared.capture(key: channel.channelKey, player: player, output: videoOutput)
-  }
-
   func stop() {
     isActive = false
     metadataTask?.cancel()

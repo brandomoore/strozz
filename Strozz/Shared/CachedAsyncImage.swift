@@ -1,11 +1,10 @@
-import AVFoundation
-import CoreImage
+import OSLog
 import SDWebImage
 import SDWebImageSwiftUI
 import SwiftUI
 
 /// Best-effort cache prewarming, backed by SDWebImage's shared image cache. The
-/// app standardizes on SDWebImage for all image loading/caching (it already
+/// app uses SDWebImage for cacheable artwork (it already
 /// powers chat emotes/badges and decodes WebP/animated content), so prewarming
 /// here populates the *same* memory+disk cache that `CachedAsyncImage` and
 /// `WebImage` read from — no second parallel cache. As tvOS recycles cards while
@@ -38,7 +37,7 @@ final class ImageMemoryCache: @unchecked Sendable {
 /// wrapper over SDWebImage's `WebImage`. Behavior matches `AsyncImage`:
 /// `placeholder` shows until the image resolves, and a nil URL stays on the
 /// placeholder. Routing through `WebImage` means media tiles, avatars, banners,
-/// and live thumbnails share the single SDWebImage cache (memory + disk, WebP
+/// and static thumbnails share the single SDWebImage cache (memory + disk, WebP
 /// aware) used everywhere else, so scrolling doesn't thrash the decoder and a
 /// recycled card paints from cache on its first frame.
 struct CachedAsyncImage<Content: View, Placeholder: View>: View {
@@ -69,9 +68,21 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
   }
 }
 
-/// Live cards request a fresh preview on presentation. Twitch supports sizing
-/// and cache-busting in the URL; Kick controls freshness with HTTP cache headers.
+/// Twitch supports sizing and cache-busting in the URL. Kick requires its
+/// original URL, so also bypass the local HTTP cache on each refresh.
 enum LiveThumbnailPolicy {
+  static func request(from url: URL, renderedWidth: CGFloat, scale: CGFloat) -> URLRequest {
+    let fresh = freshURL(from: url, renderedWidth: renderedWidth, scale: scale, token: UUID().uuidString)
+    return URLRequest(url: fresh ?? url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+  }
+
+  static func load(_ request: URLRequest) async throws -> UIImage {
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+      let image = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+    return await image.byPreparingForDisplay() ?? image
+  }
+
   /// Twitch live-preview size buckets (`{width}x{height}`), smallest first.
   static let sizeBuckets: [(width: Int, height: Int)] = [
     (320, 180), (480, 270), (640, 360),
@@ -127,91 +138,85 @@ enum LiveThumbnailPolicy {
   }
 }
 
-/// The provider's latest preview can lag the video by minutes. Keep just one
-/// downscaled frame in memory, using the player's existing output only on exit.
-@MainActor
-@Observable
-final class PlaybackReturnThumbnail {
-  static let shared = PlaybackReturnThumbnail()
-  private var preview: (key: String, image: CGImage)?
-  @ObservationIgnored private var work: Task<Void, Never>?
-
-  func image(for key: String) -> CGImage? {
-    guard preview?.key == key else { return nil }
-    return preview?.image
-  }
-
-  func capture(key: String, player: AVPlayer, output: AVPlayerItemVideoOutput?) {
-    guard !key.isEmpty, player.timeControlStatus == .playing,
-      let item = player.currentItem, let output, item.outputs.contains(output),
-      let buffer = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil)
-    else { return }
-    let frame = CIImage(cvPixelBuffer: buffer)
-    work?.cancel()
-    preview = nil
-    work = Task { [weak self] in
-      guard let image = await Self.render(frame), !Task.isCancelled, let self else { return }
-      preview = (key, image)
-      work = Task { [weak self] in
-        do { try await Task.sleep(for: .seconds(60)) } catch { return }
-        self?.preview = nil
-      }
-    }
-  }
-
-  private nonisolated static func render(_ frame: CIImage) async -> CGImage? {
-    guard !Task.isCancelled, !frame.extent.isEmpty else { return nil }
-    let scale = min(1, 640 / frame.extent.width, 360 / frame.extent.height)
-    let thumbnail = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-    return CIContext().createCGImage(thumbnail, from: thumbnail.extent)
-  }
+extension EnvironmentValues {
+  @Entry var liveThumbnailRefreshEnabled = true
 }
 
-/// Live previews bypass the static artwork cache used by `CachedAsyncImage`.
+private struct ThumbnailRefresh: Equatable {
+  let url: URL
+  let bucketWidth: Int
+  let revision: UUID?
+}
+
+/// Keep the previous picture visible while refreshing, without reloading the list.
 struct LiveThumbnail<Content: View, Placeholder: View>: View {
   private let url: URL?
-  private let liveChannelKey: String?
+  private let isLive: Bool
+  private let load: (URLRequest) async throws -> UIImage
   private let content: (Image) -> Content
   private let placeholder: () -> Placeholder
 
   @Environment(\.displayScale) private var displayScale
   @Environment(PlaybackReturnRefreshCoordinator.self) private var returnRefresh: PlaybackReturnRefreshCoordinator?
-  @State private var cacheBustToken = UUID().uuidString
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.liveThumbnailRefreshEnabled) private var refreshEnabled
+  @State private var visible = false
+  @State private var picture: (url: URL, image: Image)?
 
   init(
     url: URL?,
-    liveChannelKey: String?,
+    isLive: Bool = true,
+    load: @escaping (URLRequest) async throws -> UIImage = LiveThumbnailPolicy.load,
     @ViewBuilder content: @escaping (Image) -> Content,
     @ViewBuilder placeholder: @escaping () -> Placeholder
   ) {
     self.url = url
-    self.liveChannelKey = liveChannelKey
+    self.isLive = isLive
+    self.load = load
     self.content = content
     self.placeholder = placeholder
   }
 
   var body: some View {
-    GeometryReader { geo in
-      let revision = cacheBustToken + (returnRefresh?.thumbnailRevision.uuidString ?? "")
-      Group {
-        if let liveChannelKey, let frame = PlaybackReturnThumbnail.shared.image(for: liveChannelKey) {
-          content(Image(decorative: frame, scale: 1))
-        } else {
-          AsyncImage(
-            url: LiveThumbnailPolicy.freshURL(
-              from: url, renderedWidth: geo.size.width, scale: displayScale, token: revision)
-          ) { image in
-            content(image)
-          } placeholder: {
+    if !isLive {
+      CachedAsyncImage(url: url, content: content, placeholder: placeholder)
+    } else {
+      GeometryReader { geo in
+        let bucket = LiveThumbnailPolicy.bucket(forRenderedWidth: geo.size.width, scale: displayScale)
+        let refresh = url.flatMap { source in
+          visible && refreshEnabled && phase == .active
+            ? ThumbnailRefresh(url: source, bucketWidth: bucket.width, revision: returnRefresh?.thumbnailRevision)
+            : nil
+        }
+        ZStack {
+          if let picture, picture.url == url {
+            content(picture.image)
+          } else {
             placeholder()
           }
-          .id(revision)
+        }
+        .frame(width: geo.size.width, height: geo.size.height)
+        .clipped()
+        .task(id: refresh) {
+          guard let refresh else { return }
+          while !Task.isCancelled {
+            let request = LiveThumbnailPolicy.request(
+              from: refresh.url, renderedWidth: CGFloat(refresh.bucketWidth), scale: 1)
+            do {
+              let image = try await load(request)
+              guard !Task.isCancelled else { return }
+              picture = (refresh.url, Image(uiImage: image))
+            } catch {
+              guard !Task.isCancelled else { return }
+              Logger(subsystem: "com.thatcube.Strozz", category: "live-thumbnail")
+                .debug("Preview refresh failed: \(error.localizedDescription, privacy: .private)")
+            }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+          }
         }
       }
-      .frame(width: geo.size.width, height: geo.size.height)
-      .clipped()
+      .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
     }
-    .onAppear { cacheBustToken = UUID().uuidString }
   }
 }
 
