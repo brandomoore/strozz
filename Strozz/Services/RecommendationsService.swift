@@ -29,6 +29,9 @@ final class RecommendationsService {
     private(set) var isLoading = false
     private var loadedSelection: StreamPlatforms?
     var hasLoadedStreams: Bool { loadedSelection == StreamPlatformPreferences.shared.selection }
+    var communityCandidates: [FollowedChannel] {
+        hasLoadedStreams && !isLoading && browse.streamsErrorMessage == nil ? channels : []
+    }
     private var requestSelection = StreamPlatforms.both
     private var storedErrorMessage: String?
     private(set) var errorMessage: String? {

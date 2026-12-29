@@ -29,7 +29,9 @@ extension PlayerView {
         }
       }
       let deadline = ContinuousClock.now.advanced(by: .seconds(startupPlaybackTimeoutSeconds))
-      while item.status != .readyToPlay || item.seekableTimeRanges.isEmpty || !model.startupProgress.hasStarted {
+      // Align as soon as AVPlayer can seek. Sustained clock progress gates
+      // rate adjustments, not the first live position or presentation.
+      while item.status != .readyToPlay || item.seekableTimeRanges.isEmpty {
         guard nativeStartupIsCurrent(item, generation: generation, intent: intent) else { return }
         if item.status == .failed {
           recoverNativeHLS(.unavailable)
@@ -39,9 +41,7 @@ extension PlayerView {
           recoverNativeHLS(.timeout)
           return
         }
-        model.startupProgress.observe(clock: item.currentTime().seconds,
-          isPlaying: player.timeControlStatus == .playing, now: ProcessInfo.processInfo.systemUptime)
-        do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
       }
       guard nativeStartupIsCurrent(item, generation: generation, intent: intent) else { return }
       let target = await model.nativeHLS?.origin.liveTargetDate()
@@ -50,7 +50,7 @@ extension PlayerView {
       if let sourceBuffer {
         item.preferredForwardBufferDuration = max(activeLivePlaybackPolicy.preferredForwardBufferDuration, sourceBuffer)
       }
-      if let target, let displayed = item.currentDate(),
+      if player.timeControlStatus == .playing, let target, let displayed = item.currentDate(),
         target.timeIntervalSince(displayed) <= NativeLiveCatchUp.startupToleranceSeconds {
         item.automaticallyPreservesTimeOffsetFromLive = false
         model.nativeStartupComplete = true

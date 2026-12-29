@@ -92,6 +92,8 @@ struct MobileHomeView: View {
   @State private var followedSkeletonCount = MobileFollowedShortcutCount.limit
   @State private var affinity = StreamerAffinityService()
   @State private var personalChannels: [FollowedChannel] = []
+  @State private var personalService = PersonalizedRecommendationsService()
+  @State private var familiarChannels: [FollowedChannel] = []
   @State private var selectedVideo: MobileVODSelection?
   @State private var personalRefreshID = UUID()
   @State private var personalLoading = true
@@ -320,6 +322,10 @@ struct MobileHomeView: View {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
       }
     }
+    .onChange(of: recommendations.lastUpdatedAt) { _, _ in
+      personalService.updateDiscovery(recommendations.communityCandidates)
+      if hasLoadedPersonalStreams { mergePersonalChannels() }
+    }
     .task(id: recommendations.channels.map(\.channelKey)) {
       guard previewsEnabled, !recommendations.channels.isEmpty else { return }
       await kick.refresh(twitch: follows.channels + recommendations.channels, force: true)
@@ -393,19 +399,25 @@ struct MobileHomeView: View {
       followedCategories: follows.isUsingDemoData || !twitchAuthenticated ? [:] : follows.followedCategories,
       followedLogins: (follows.isUsingDemoData || !twitchAuthenticated ? [] : follows.followedLogins)
         .union(kick.isConnected ? kick.directory.map { $0.followedChannel.channelKey } : []),
-      history: history, discovery: recommendations.channels, affinity: affinity.map)
+      history: history, discovery: recommendations, affinity: affinity.map)
     let loaded = await watched
     let loadedKick = await watchedKick
     guard !Task.isCancelled, refreshID == personalRefreshID else { return }
-    personalChannels = MobileHomeFeed.homeChannels(
-      follows: allLiveFollows,
-      watched: loaded + loadedKick.channels.values.map(\.followedChannel),
-      recommendations: service.channels, history: regulars, category: nil)
+    personalService = service
+    familiarChannels = loaded + loadedKick.channels.values.map(\.followedChannel)
+    service.updateDiscovery(recommendations.communityCandidates)
+    mergePersonalChannels()
     hasLoadedPersonalStreams = true
     if loadedKick.failures > 0 {
       personalError = String(localized: "Some recently watched Kick channels couldn't be refreshed.")
     }
     await updatedAffinity
+  }
+
+  private func mergePersonalChannels() {
+    personalChannels = MobileHomeFeed.homeChannels(
+      follows: allLiveFollows, watched: familiarChannels,
+      recommendations: personalService.channels, history: history.regulars(), category: nil)
   }
 }
 

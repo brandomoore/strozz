@@ -452,6 +452,7 @@ extension PlayerView {
       }
       let native = reuseNative ?? NativeLowLatencyHLS(sourceURL: nativeRoot, headers: livePlaybackHeaders,
         history: streamRewindEnabled ? rewindWindowSeconds : 12,
+        masterPlaylist: nativeRoot == playback?.master ? playback?.masterPlaylist : nil,
         fixedRenditionID: fixedID,
         initialBudget: .init(
           maximumWidth: Int(model.multiviewContext?.qualityTier.maximumResolution.width ?? 0),
@@ -479,6 +480,7 @@ extension PlayerView {
             recoverNativeHLS(reason)
           }
         }
+      playback?.masterPlaylist = nil
       model.nativeHLS = native
       model.isUsingNativeHLS = true
       assetURL = native.assetURL

@@ -45,6 +45,7 @@ struct StreamQuality: Identifiable, Hashable, Sendable {
 struct StreamPlayback: Sendable {
     let master: URL
     let qualities: [StreamQuality]
+    var masterPlaylist: String? = nil
 
     func url(forQuality quality: String) -> URL {
         quality == "Auto" ? master : (qualities.first { $0.name == quality }?.url ?? master)
@@ -110,8 +111,9 @@ struct PlaybackService {
     static func resolve(for channel: String) async throws -> StreamPlayback {
         let token = try await fetchAccessToken(channel: channel)
         let master = buildUsherURL(channel: channel, token: token)
-        let qualities = try await fetchQualities(master)
-        return StreamPlayback(master: master, qualities: qualities)
+        let text = try await fetchMaster(master)
+        return StreamPlayback(master: master, qualities: parseMaster(text),
+                              masterPlaylist: text.contains("#EXT-X-STREAM-INF:") ? text : nil)
     }
 
     /// Returns a lower-bitrate live stream URL tailored for lightweight previews
@@ -528,15 +530,14 @@ struct PlaybackService {
 
     /// Fetches the master playlist and parses its variants into `StreamQuality` values.
     /// Also doubles as reachability validation (throws if offline/unreachable).
-    private static func fetchQualities(_ master: URL) async throws -> [StreamQuality] {
+    private static func fetchMaster(_ master: URL) async throws -> String {
         var req = URLRequest(url: master)
         for (k, v) in streamHeaders { req.setValue(v, forHTTPHeaderField: k) }
         let (data, response) = try await networkSession.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         try validatePlaylistResponse(data, status: status)
 
-        let text = String(decoding: data, as: UTF8.self)
-        return parseMaster(text)
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func validatePlaylistResponse(_ data: Data, status: Int) throws {

@@ -736,8 +736,10 @@ final class MobilePlaybackModel {
           let fixedID: String?
           if target.platform == .kick, case .fixed(let id) = selection { fixedID = id }
           else { fixedID = nil }
-          engine = NativeLowLatencyHLS(sourceURL: target.platform == .kick ? playback.master : url, headers: target.headers,
-            history: 180, fixedRenditionID: fixedID, diagnostic: { [weak recorder] detail in
+          let root = target.platform == .kick ? playback.master : url
+          engine = NativeLowLatencyHLS(sourceURL: root, headers: target.headers,
+            history: 180, masterPlaylist: root == playback.master ? playback.masterPlaylist : nil,
+            fixedRenditionID: fixedID, diagnostic: { [weak recorder] detail in
               let dispatchedAt = ProcessInfo.processInfo.systemUptime
               Task { @MainActor in
                 guard let recorder, recorder.sessionID == sessionID else { return }

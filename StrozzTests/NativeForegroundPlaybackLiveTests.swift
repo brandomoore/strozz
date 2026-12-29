@@ -5,6 +5,60 @@ import XCTest
 
 @MainActor
 final class NativeForegroundPlaybackLiveTests: XCTestCase {
+  func testOptInSelectionToVisibleLiveVideo() async throws {
+    guard ProcessInfo.processInfo.environment["STROZZ_TIME_LIVE_START"] == "1" else {
+      throw XCTSkip("Enable STROZZ_TIME_LIVE_START=1 for muted live startup timing.")
+    }
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    let presenter = UIViewController()
+    window.rootViewController = presenter
+    window.makeKeyAndVisible()
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+      previous?.makeKey()
+    }
+    let environment = AppEnvironment()
+    let channels = try await RecommendationsService.fetchRecommendedChannels(limit: 12)
+    XCTAssertGreaterThanOrEqual(channels.count, 3)
+    for channel in channels.prefix(3) {
+      for preResolved in [false, true] {
+        if preResolved { _ = try await PlaybackService.previewHLSURL(for: channel.login) }
+        let start = ProcessInfo.processInfo.systemUptime
+        let model = PlayerModel()
+        model.player.isMuted = true
+        let view = PlayerView(channel: channel.login, auth: environment.auth, model: model)
+        let host = UIHostingController(rootView: view.environment(environment))
+        host.modalPresentationStyle = .fullScreen
+        var presented = false
+        presenter.present(host, animated: true) { presented = true }
+        var resolved: Double?
+        var ready: Double?
+        var visible: Double?
+        while ProcessInfo.processInfo.systemUptime - start < 15 {
+          let elapsed = ProcessInfo.processInfo.systemUptime - start
+          if resolved == nil, model.playback != nil { resolved = elapsed }
+          if ready == nil, videoController(in: host)?.isReadyForDisplay == true { ready = elapsed }
+          if presented, ready != nil, !model.isLoading, model.nativeStartupComplete,
+            model.player.timeControlStatus == .playing, videoController(in: host)?.isReadyForDisplay == true {
+            visible = elapsed
+            break
+          }
+          if model.errorMessage != nil || model.isOffline { break }
+          try await Task.sleep(for: .milliseconds(10))
+        }
+        print("LIVE_TIMING \(channel.login) preResolved=\(preResolved) resolved=\(resolved ?? -1) ready=\(ready ?? -1) visible=\(visible ?? -1)")
+        XCTAssertNotNil(visible)
+        model.player.pause()
+        await withCheckedContinuation { done in
+          presenter.dismiss(animated: false) { done.resume() }
+        }
+      }
+    }
+  }
+
   func testOptInForegroundRecreatesAudioOwnerAndPreservesPausedPosition() async throws {
     #if targetEnvironment(simulator)
     guard ProcessInfo.processInfo.environment["STROZZ_NATIVE_FOREGROUND_PROBE"] == "1",

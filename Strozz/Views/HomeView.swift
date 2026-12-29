@@ -391,6 +391,9 @@ struct HomeView: View {
     .onChange(of: follows.channels) { _, _ in
       requestFocusIfPossible(force: false)
     }
+    .onChange(of: recommendations.lastUpdatedAt) { _, _ in
+      personalized.updateDiscovery(recommendations.communityCandidates)
+    }
     .onChange(of: recommendations.channels) { _, _ in
       recomputeTopStreams()
     }
@@ -842,7 +845,7 @@ struct HomeView: View {
       followedLogins: (StreamPlatformPreferences.shared.selection.includesTwitch ? follows.followedLogins : [])
         .union(kick.isConnected ? kick.directory.map { $0.followedChannel.channelKey } : []),
       history: watchHistory,
-      discovery: recommendations.channels,
+      discovery: recommendations,
       feedback: feedback.snapshot,
       affinity: affinity.snapshot
     )

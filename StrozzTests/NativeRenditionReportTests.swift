@@ -333,6 +333,19 @@ final class NativeRenditionReportTests: XCTestCase {
     await origin.stop()
   }
 
+  func testResolvedMasterStillLoadsFreshMediaWithoutRefetchingRoot() async throws {
+    let fixture = MasterTargetFixture()
+    let origin = NativeHLSOrigin(root: URL(string: "https://example.test/master.m3u8")!,
+      headers: [:], history: 30, loadData: { try await fixture.load($0) },
+      masterPlaylist: "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow.m3u8\n") { _ in
+        XCTFail("Expected a valid resolved master")
+      }
+    _ = try await origin.response(URL(string: "strozz-native-ll://fixture/root.m3u8")!)
+    let counts = await fixture.requests
+    XCTAssertEqual(counts, ["low.m3u8": 1])
+    await origin.stop()
+  }
+
   func testMasterPreparationCoalescesAndDiscoversOneTargetForAllRenditions() async throws {
     let fixture = MasterTargetFixture()
     let origin = NativeHLSOrigin(root: URL(string: "https://example.test/master.m3u8")!,

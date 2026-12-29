@@ -59,18 +59,20 @@ struct WatchHistoryEntry: Codable, Identifiable, Sendable {
   var watchCount: Int
   var sourcePlatform: LivePlatform? = nil
   var days: [WatchDay]? = nil
+  var legacyLastWatchedAt: Date? = nil
+  var legacyWatchCount: Int? = nil
   var platform: LivePlatform { sourcePlatform ?? .twitch }
   var channelKey: String { platform == .twitch ? login.lowercased() : "\(platform.rawValue):\(login.lowercased())" }
 
   func creatorWeight(now: Date) -> Double {
     // Older builds stored opens, not duration or game history. Keep only a
     // modest creator signal for repeat visits, never infer games from them.
-    guard let days else {
-      let age = max(0, now.timeIntervalSince(lastWatchedAt)) / 86400
-      return watchCount >= 3 && age < 45 ? min(2, Double(watchCount) / 4) * exp2(-age / 14) : 0
+    let dates = Set((days ?? []).map(\.date).filter { now.timeIntervalSince($0) < 60 * 86400 })
+    guard dates.count >= 2 else {
+      let count = days == nil ? watchCount : legacyWatchCount ?? 0
+      let age = max(0, now.timeIntervalSince(legacyLastWatchedAt ?? lastWatchedAt)) / 86400
+      return count >= 3 && age < 45 ? min(2, Double(count) / 4) * exp2(-age / 14) : 0
     }
-    let dates = Set(days.map(\.date).filter { now.timeIntervalSince($0) < 60 * 86400 })
-    guard dates.count >= 2 else { return 0 }
     return dates.reduce(0) { sum, date in
       let age = max(0, now.timeIntervalSince(date)) / 86400
       return sum + exp2(-age / 14)
@@ -116,6 +118,10 @@ final class WatchHistoryService {
 
     if let index = storedEntries.firstIndex(where: { $0.channelKey == channel.channelKey }) {
       var entry = storedEntries.remove(at: index)
+      if entry.days == nil, entry.watchCount >= 3 {
+        entry.legacyLastWatchedAt = entry.lastWatchedAt
+        entry.legacyWatchCount = entry.watchCount
+      }
       entry.lastWatchedAt = now
       entry.watchCount += 1
       entry.displayName = channel.displayName

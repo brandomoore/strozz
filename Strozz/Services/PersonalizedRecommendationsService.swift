@@ -22,6 +22,8 @@ final class PersonalizedRecommendationsService {
   private(set) var isLoading = false
   private(set) var lastUpdatedAt: Date?
   private var refreshID = UUID()
+  @ObservationIgnored private var mergeDiscovery: (([FollowedChannel]) -> [FollowedChannel])?
+  @ObservationIgnored private var removed: Set<String> = []
 
   /// Generic catch-all categories ("Just Chatting", etc.) say little about taste,
   /// so they're heavily discounted — same rationale as the channel-DNA engine.
@@ -38,13 +40,15 @@ final class PersonalizedRecommendationsService {
     followedCategories: [String: Int],
     followedLogins: Set<String>,
     history: WatchHistoryService,
-    discovery: [FollowedChannel] = [],
+    discovery: RecommendationsService,
     feedback: RecommendationFeedback = .empty,
     affinity: StreamerAffinityMap = .empty
   ) async {
     let request = UUID()
     refreshID = request
+    removed.removeAll()
     guard history.isEnabled else {
+      mergeDiscovery = nil
       channels = []
       isLoading = false
       lastUpdatedAt = Date()
@@ -93,12 +97,28 @@ final class PersonalizedRecommendationsService {
     let recommended = await categoryRecs
     let live = await affinityRecs
     let related = neighbors.compactMap { login in live.first { $0.channelKey == login } }
-    let matches = Self.communityPicks(discovery, profile: profile, feedback: discoveryFeedback)
+    guard !Task.isCancelled, refreshID == request else { return }
+    mergeDiscovery = { current in
+      let matches = Self.communityPicks(current, profile: profile, feedback: discoveryFeedback)
+      return Self.merge(follows: follows, related: related, recommended: recommended,
+        matches: matches, exclude: exclude)
+    }
+    updateDiscovery(discovery.communityCandidates)
+  }
+
+  /// Discovery and personalization load concurrently. Recombine whichever
+  /// finishes last without repeating the category or affinity requests.
+  func updateDiscovery(_ current: [FollowedChannel]) {
+    guard let mergeDiscovery else { return }
+    channels = mergeDiscovery(current).filter { !removed.contains($0.channelKey) }
+  }
+
+  private static func merge(follows: [FollowedChannel], related: [FollowedChannel],
+    recommended: [FollowedChannel], matches: [FollowedChannel], exclude: Set<String>) -> [FollowedChannel] {
     var picks = related
     for (index, match) in matches.enumerated() {
       picks.insert(match, at: min(index * 2 + 1, picks.count))
     }
-    guard !Task.isCancelled, refreshID == request else { return }
 
     // Leave space for new communities even when many related creators are live.
     let identities = KickUnifiedFeed.Identities(KickUnifiedFeed.confirmedLinks(for: follows + picks + recommended))
@@ -115,7 +135,7 @@ final class PersonalizedRecommendationsService {
       merged.append(channel)
       if merged.count >= 18 { break }
     }
-    channels = merged
+    return merged
   }
 
   /// Find creators outside the small curated graph and outside the usual
@@ -139,6 +159,7 @@ final class PersonalizedRecommendationsService {
   /// it gone via the blocklist.
   func remove(login: String) {
     let key = login.lowercased()
+    removed.insert(key)
     channels.removeAll { $0.channelKey == key }
   }
 

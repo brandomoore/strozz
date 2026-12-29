@@ -57,6 +57,46 @@ final class PersonalizedRecommendationsTests: XCTestCase {
       entries: [regular, event], now: now).categoryWeights.isEmpty)
   }
 
+  func testFirstDatedWatchPreservesLegacyCreatorButNotGame() throws {
+    let key = UUID().uuidString
+    let legacy = entry("regular", nil, count: 8)
+    Defaults.save([legacy], forKey: key)
+    let history = WatchHistoryService(storageKey: key)
+    defer { history.clear() }
+    let channel = FollowedChannel(id: "regular", login: "regular", displayName: "Regular",
+      title: "", gameName: "Chess", viewerCount: nil, thumbnailURL: nil, profileImageURL: nil, isLive: true)
+    let first = now.addingTimeInterval(86400)
+    history.record(channel, now: first)
+    let migrated = try XCTUnwrap(history.regulars(now: first).first)
+    XCTAssertEqual(migrated.creatorWeight(now: first), legacy.creatorWeight(now: first))
+    XCTAssertTrue(Engine.buildProfile(follows: [], followedCategories: [:],
+      entries: history.entries, now: first).categoryWeights.isEmpty)
+    let second = first.addingTimeInterval(86400)
+    history.record(channel, now: second)
+    XCTAssertEqual(history.regulars(now: second).map(\.login), ["regular"])
+    XCTAssertEqual(Engine.buildProfile(follows: [], followedCategories: [:],
+      entries: history.entries, now: second).rankedCategories, ["Chess"])
+  }
+
+  func testLateDiscoveryReplacesCommunityPicksWithoutAnotherRefresh() async {
+    let history = WatchHistoryService(storageKey: UUID().uuidString)
+    defer { history.clear() }
+    func channel(_ login: String, live: Bool = true) -> FollowedChannel {
+      FollowedChannel(id: login, login: login, displayName: login,
+        title: "City RP", gameName: "", viewerCount: nil, thumbnailURL: nil, profileImageURL: nil, isLive: live)
+    }
+    history.record(channel("regular"), now: Date().addingTimeInterval(-86400))
+    history.record(channel("regular"))
+    let service = Engine()
+    await service.refresh(follows: [], followedCategories: [:], followedLogins: [],
+      history: history, discovery: RecommendationsService())
+    XCTAssertTrue(service.channels.isEmpty)
+    service.updateDiscovery([channel("new")])
+    XCTAssertEqual(service.channels.map(\.login), ["new"])
+    service.updateDiscovery([channel("new", live: false)])
+    XCTAssertTrue(service.channels.isEmpty)
+  }
+
   func testCommunityMatchCanCrossGamesWithoutASimilarityGraph() {
     let regular = entry("regular", [day(0, "GTA V", "City RP"), day(3, "GTA V", "City roleplay")])
     let profile = Engine.buildProfile(follows: [], followedCategories: [:], entries: [regular], now: now)

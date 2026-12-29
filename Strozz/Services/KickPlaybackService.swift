@@ -88,9 +88,11 @@ enum KickPlaybackService {
     guard document.channel.isLive else { throw Failure.offline }
     guard let master = document.playbackURL else { throw Failure.unsupportedMedia }
     let data = try await response(master, accept: "application/vnd.apple.mpegurl", load: load)
+    let text = String(decoding: data, as: UTF8.self)
     let playback = StreamPlayback(
       master: master,
-      qualities: try qualities(in: String(decoding: data, as: UTF8.self), base: master))
+      qualities: try qualities(in: text, base: master),
+      masterPlaylist: text.contains("#EXT-X-STREAM-INF:") ? text : nil)
     return Resolved(channel: document.channel, playback: playback)
   }
 

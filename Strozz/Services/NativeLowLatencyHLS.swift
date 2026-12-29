@@ -23,6 +23,7 @@ final class NativeLowLatencyHLS: NSObject, AVAssetResourceLoaderDelegate, @unche
   }
 
   init(sourceURL: URL, headers: [String: String], history: Double,
+       masterPlaylist: String? = nil,
        controlledAuto: Bool = NativeLowLatencyHLS.controlledAutoEnabled,
        fixedRenditionID: String? = nil,
        initialBudget: NativeAdaptiveRenditionPolicy.Budget = .init(),
@@ -33,6 +34,7 @@ final class NativeLowLatencyHLS: NSObject, AVAssetResourceLoaderDelegate, @unche
     self.sourceURL = sourceURL
     self.fixedRenditionID = fixedRenditionID
     origin = NativeHLSOrigin(root: sourceURL, headers: headers, history: history, loadData: loadData,
+      masterPlaylist: masterPlaylist,
       controlledAuto: controlledAuto, fixedRenditionID: fixedRenditionID, initialBudget: initialBudget,
       diagnostic: diagnostic, trace: trace, failure: failure)
     super.init()
@@ -197,6 +199,7 @@ actor NativeHLSOrigin {
   private let trace: (@Sendable (NativeHLSPlaybackDiagnostic) -> Void)?
   let session: URLSession
   private let loadData: DataLoader?
+  private let resolvedMaster: String?
   private let variantNamespace = UUID().uuidString
   private var master: String?
   private var preparationTask: Task<Void, Error>?
@@ -306,6 +309,7 @@ actor NativeHLSOrigin {
   #endif
 
   init(root: URL, headers: [String: String], history: Double, loadData: DataLoader? = nil,
+       masterPlaylist: String? = nil,
        controlledAuto: Bool = false, fixedRenditionID: String? = nil,
        initialBudget: NativeAdaptiveRenditionPolicy.Budget = .init(),
        diagnostic: @escaping @Sendable (NativeHLSFailureDiagnostic) -> Void = { _ in },
@@ -320,6 +324,7 @@ actor NativeHLSOrigin {
     self.trace = trace
     self.executor = NativeHLSExecutor(pipeline: "passthrough", trace: trace)
     self.loadData = loadData
+    self.resolvedMaster = masterPlaylist
     let config = URLSessionConfiguration.ephemeral
     config.urlCache = nil
     config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -529,7 +534,9 @@ actor NativeHLSOrigin {
 
   private func prepareMaster() async throws {
     guard master == nil else { return }
-    let text = String(decoding: try await data(root), as: UTF8.self)
+    let text: String
+    if let resolvedMaster { text = resolvedMaster }
+    else { text = String(decoding: try await data(root), as: UTF8.self) }
     guard !stopped else { throw CancellationError() }
     guard master == nil else { return }
     if !text.contains("#EXT-X-STREAM-INF:") {
