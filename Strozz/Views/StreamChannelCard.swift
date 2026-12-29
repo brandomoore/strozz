@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import OSLog
 
 struct StreamChannelCard: View {
@@ -115,6 +116,7 @@ struct StreamChannelCard: View {
   @Environment(\.multiviewLineup) private var multiviewLineup
   @Environment(\.streamPreviewsEnabled) private var streamPreviewsEnabled
   @Environment(\.cardPreviews) private var cardPreviews
+  @Environment(\.previewAudioEnabled) private var previewAudioEnabled
   @AppStorage(CardPresentation.storageKey) private var presentationRaw = CardPresentation.fallback.rawValue
   @State private var nativePreview: NativeLivePreview?
   private static let previewLogger = Logger(subsystem: "com.thatcube.Strozz", category: "native-preview")
@@ -289,6 +291,24 @@ struct StreamChannelCard: View {
           CardPreviewSurface(preview: nativePreview, key: channel.channelKey,
             registry: cardPreviews, cornerRadius: activeMediaCornerRadius)
             .id(ObjectIdentifier(nativePreview))
+            .task(id: nativePreview.isReady && shouldPreview && previewAudioEnabled) {
+              guard cardPreviews?.opening?.preview !== nativePreview else { return }
+              let player = nativePreview.player
+              guard nativePreview.isReady, shouldPreview, previewAudioEnabled,
+                ProcessInfo.processInfo.environment["STROZZ_MUTE_PLAYBACK"] != "1"
+              else { player.isMuted = true; return }
+              do {
+                try Task.checkCancellation()
+                try PlaybackAudioSession.activate()
+                player.volume = 0
+                player.isMuted = false
+                try await player.fadePreviewVolume(to: 1, milliseconds: 400)
+              } catch is CancellationError {
+                if cardPreviews?.opening?.preview !== nativePreview { player.isMuted = true }
+              } catch {
+                Self.previewLogger.warning("Preview audio unavailable: \((error as NSError).code)")
+              }
+            }
             .opacity(nativePreview.isReady ? 1 : 0)
             .animation(.easeInOut(duration: 0.24), value: nativePreview.isReady)
             .transition(.opacity)
@@ -415,6 +435,7 @@ struct StreamChannelCard: View {
 }
 
 extension EnvironmentValues {
+  @Entry var previewAudioEnabled = false
   @Entry var cardPreviews: CardPreviewRegistry? = nil
   @Entry var streamPreviewsEnabled = true
 }

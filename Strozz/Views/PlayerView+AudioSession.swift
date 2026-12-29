@@ -46,7 +46,7 @@ extension PlayerView {
       model.audioSessionActivationFailed = false
       recordPlaybackEvent("audio_session_activated", attributes: ["reason": reason])
       recordAudioPlaybackState(reason: "after_audio_activation:\(reason)")
-      if !player.isMuted, player.volume > 0 {
+      if !player.isMuted, (model.initialAudioVolume ?? player.volume) > 0 {
         NotificationCenter.default.post(name: PlaybackAudioSession.audiblePlayerActivated, object: player)
       }
       return true
@@ -71,7 +71,7 @@ extension PlayerView {
       guard !model.audioInterrupted else { return }
       let reclaimStartup = isLoading && didRequestPlayback && !isUserPaused
         && !model.startupAudioClaimUsed && (model.startupAudioClaimUntil.map { $0 > Date() } ?? false)
-        && !player.isMuted && player.volume > 0
+        && !player.isMuted && (model.initialAudioVolume ?? player.volume) > 0
       model.audioInterrupted = true
       cancelNativeStartup()
       cancelNativeCatchUp(reason: "audio_interruption")

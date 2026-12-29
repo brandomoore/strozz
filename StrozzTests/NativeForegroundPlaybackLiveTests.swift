@@ -5,6 +5,37 @@ import XCTest
 
 @MainActor
 final class NativeForegroundPlaybackLiveTests: XCTestCase {
+  func testSilentPreviewStillRampsForegroundAudioAndRestoresVolume() async throws {
+    let model = PlayerModel()
+    model.player.isMuted = true
+    model.player.volume = 0.65
+    let preview = NativeLivePreview()
+    let opening = OpeningPreview(preview: preview, video: AVPlayerLayer(), frame: .zero)
+    defer { opening.finish() }
+    model.prepareOpeningAudio()
+    XCTAssertEqual(model.player.volume, 0)
+    let handover = Task { try await opening.handOver(to: model) }
+    try await Task.sleep(for: .milliseconds(120))
+    XCTAssertTrue(preview.player.isMuted)
+    XCTAssertGreaterThan(model.player.volume, 0)
+    XCTAssertLessThan(model.player.volume, 0.65)
+    try await handover.value
+    XCTAssertEqual(model.player.volume, 0.65, accuracy: 0.001)
+    XCTAssertTrue(model.player.isMuted)
+  }
+
+  func testColdOpenFadesOnceWithoutChangingResumeVolume() async {
+    let model = PlayerModel()
+    model.player.isMuted = true
+    model.prepareOpeningAudio()
+    XCTAssertEqual(model.player.volume, 0)
+    await model.fadeInOpeningAudio(milliseconds: 60)
+    XCTAssertEqual(model.player.volume, 1)
+    model.player.volume = 0.4
+    model.prepareOpeningAudio()
+    XCTAssertEqual(model.player.volume, 0.4, accuracy: 0.001)
+  }
+
   func testOptInFocusedCardExpandsWithoutReplacingItsVideo() async throws {
     guard ProcessInfo.processInfo.environment["STROZZ_TIME_LIVE_START"] == "1" else {
       throw XCTSkip("Enable STROZZ_TIME_LIVE_START=1 for muted preview handoff.")
@@ -46,6 +77,7 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     XCTAssertNil(registry.claim(channel.channelKey))
     let model = PlayerModel()
     model.player.isMuted = true
+    model.player.volume = 0.7
     let view = PlayerView(channel: channel.login, auth: environment.auth, openingPreview: opening, model: model)
     let host = UIHostingController(rootView: view.environment(environment))
     host.modalPresentationStyle = .fullScreen
@@ -61,17 +93,29 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     XCTAssertTrue(opening.video.isReadyForDisplay)
     XCTAssertTrue(opening.preview.player.currentItem === item)
     XCTAssertTrue(opening.preview.player.isMuted)
+    XCTAssertEqual(model.player.volume, 0)
     XCTAssertGreaterThan(opening.video.bounds.width, opening.frame.width)
     for _ in 0..<150 {
       if opening.finished { break }
       try await Task.sleep(for: .milliseconds(50))
     }
     XCTAssertTrue(opening.finished)
+    XCTAssertEqual(model.player.volume, 0.7, accuracy: 0.001)
     XCTAssertNil(opening.preview.player.currentItem)
     XCTAssertTrue(opening.destination?.isReadyForDisplay == true)
     XCTAssertFalse(model.isLoading)
+    XCTAssertTrue(opening.collapse(output: model.playerItemVideoOutput))
+    let still = try XCTUnwrap(window.layer.sublayers?.compactMap { $0 as? AVSampleBufferDisplayLayer }.last)
+    XCTAssertEqual(still.frame.midX, opening.frame.midX, accuracy: 1)
+    XCTAssertEqual(still.frame.midY, opening.frame.midY, accuracy: 1)
+    XCTAssertEqual(still.frame.width, opening.frame.width, accuracy: 1)
     model.player.pause()
     presenter.dismiss(animated: false)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertTrue(still.isReadyForDisplay)
+    XCTAssertNotNil(still.animation(forKey: "collapse"))
+    try await Task.sleep(for: .milliseconds(450))
+    XCTAssertNil(still.superlayer)
   }
 
   func testOptInSelectionToVisibleLiveVideo() async throws {

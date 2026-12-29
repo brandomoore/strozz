@@ -45,6 +45,7 @@ struct HomeView: View {
   private var goLiveSettings: GoLiveNotificationSettings { environment.goLiveSettings }
   @State private var selectedChannel: FollowedChannel?
   @State private var previews = CardPreviewRegistry()
+  @AppStorage(PersistenceKey.previewAudio) private var previewAudio = true
   @State private var openingPreview: OpeningPreview?
 
   private var cardSelection: Binding<FollowedChannel?> {
@@ -149,7 +150,8 @@ struct HomeView: View {
     ZStack {
       homeContent
         .environment(\.cardPreviews, previews)
-        .environment(\.streamPreviewsEnabled, !isPresentingPlayer)
+        .environment(\.previewAudioEnabled, previewAudio && !isPresentingCover)
+        .environment(\.streamPreviewsEnabled, !isPresentingPlayer && isForeground)
         .environment(\.liveThumbnailRefreshEnabled, !isPresentingPlayer)
         .opacity(multiview.isShowingPlayback ? 0 : 1)
         .disabled(multiview.isShowingPlayback)

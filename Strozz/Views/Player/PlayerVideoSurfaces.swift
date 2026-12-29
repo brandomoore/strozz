@@ -101,8 +101,22 @@ struct CardPreviewSurface: UIViewRepresentable {
   }
 }
 
+extension AVPlayer {
+  @MainActor
+  func fadePreviewVolume(to target: Float, milliseconds: Int, whileActive: () -> Bool = { true }) async throws {
+    let start = volume
+    let steps = max(1, milliseconds / 20)
+    for step in 1...steps {
+      try await Task.sleep(for: .milliseconds(20))
+      try Task.checkCancellation()
+      guard whileActive() else { return }
+      volume = start + (target - start) * Float(step) / Float(steps)
+    }
+  }
+}
+
 /// Transfer the actual compositing layer, not a second decoder or a snapshot.
-/// The preview rendition stays muted; AVKit still owns quality, DVR and audio.
+/// Only one rendition is audible while AVKit takes over quality and DVR.
 @MainActor
 @Observable
 final class OpeningPreview {
@@ -123,12 +137,86 @@ final class OpeningPreview {
     }
   }
 
+  func handOver(to model: PlayerModel) async throws {
+    let silentPreview = preview.player.isMuted
+    if !silentPreview {
+      try await preview.player.fadePreviewVolume(to: 0, milliseconds: 80)
+      preview.player.isMuted = true
+    }
+    guard !finished, !model.isClosingWithFade else { return }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 1
+    fade.toValue = 0
+    fade.duration = 0.12
+    fade.isRemovedOnCompletion = false
+    fade.fillMode = .forwards
+    video.add(fade, forKey: "handover")
+    await model.fadeInOpeningAudio(milliseconds: silentPreview ? 320 : 120)
+  }
+
   func finish() {
     guard !finished else { return }
     finished = true
     video.removeFromSuperlayer()
     video.player = nil
     preview.stop()
+  }
+
+  /// AVKit releases the item on dismissal. Keep just its last decoded frame
+  /// above the returning Home view, without retaining playback or taking focus.
+  func collapse(output: AVPlayerItemVideoOutput?) -> Bool {
+    guard let destination,
+      let view = destination.viewIfLoaded, !view.bounds.isEmpty, let window = view.window,
+      let item = (finished ? destination.player : preview.player)?.currentItem
+    else { return false }
+    let tap = finished ? output : item.outputs.compactMap { $0 as? AVPlayerItemVideoOutput }.first
+    guard finished ? destination.isReadyForDisplay : video.isReadyForDisplay,
+      let tap, item.outputs.contains(tap),
+      let buffer = tap.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil)
+    else { return false }
+    var format: CMVideoFormatDescription?
+    guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer,
+      formatDescriptionOut: &format) == noErr, let format else { return false }
+    var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+    var sample: CMSampleBuffer?
+    guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer,
+      formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
+      let sample else { return false }
+    sample.sampleAttachments[0][.displayImmediately] = true
+    let still = AVSampleBufferDisplayLayer()
+    still.videoGravity = .resizeAspect
+    if !finished, let parent = video.superlayer, let presentation = video.presentation() {
+      still.frame = parent.convert(presentation.frame, to: window.layer)
+    } else {
+      still.frame = view.convert(view.bounds, to: window)
+    }
+    guard !still.frame.isEmpty else { return false }
+    window.layer.addSublayer(still)
+    still.sampleBufferRenderer.enqueue(sample)
+    let transform = Self.cardTransform(from: still.frame, to: frame)
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { still.removeFromSuperlayer() }
+    CATransaction.setDisableActions(true)
+    still.transform = transform
+    still.add(Self.animation(from: CATransform3DIdentity, to: transform), forKey: "collapse")
+    CATransaction.commit()
+    return true
+  }
+
+  static func cardTransform(from bounds: CGRect, to card: CGRect) -> CATransform3D {
+    let scale = card.width / bounds.width
+    let transform = CGAffineTransform(translationX: card.midX - bounds.midX, y: card.midY - bounds.midY)
+      .scaledBy(x: scale, y: scale)
+    return CATransform3DMakeAffineTransform(transform)
+  }
+
+  static func animation(from: CATransform3D, to: CATransform3D) -> CABasicAnimation {
+    let animation = CABasicAnimation(keyPath: "transform")
+    animation.fromValue = from
+    animation.toValue = to
+    animation.duration = 0.3
+    animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    return animation
   }
 }
 
@@ -152,15 +240,8 @@ struct ExpandingPreview: UIViewRepresentable {
       video.frame = bounds
       if firstLayout && !reduceMotion {
         let start = convert(opening.frame, from: window)
-        let scale = start.width / bounds.width
-        let transform = CGAffineTransform(translationX: start.midX - bounds.midX, y: start.midY - bounds.midY)
-          .scaledBy(x: scale, y: scale)
-        let animation = CABasicAnimation(keyPath: "transform")
-        animation.fromValue = CATransform3DMakeAffineTransform(transform)
-        animation.toValue = CATransform3DIdentity
-        animation.duration = 0.3
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        video.add(animation, forKey: "expand")
+        let transform = OpeningPreview.cardTransform(from: bounds, to: start)
+        video.add(OpeningPreview.animation(from: transform, to: CATransform3DIdentity), forKey: "expand")
       }
       CATransaction.commit()
     }

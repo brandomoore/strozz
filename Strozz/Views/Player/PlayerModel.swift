@@ -163,6 +163,26 @@ final class PlayerModel {
   var errorMessage: String?
   var isOffline = false
   var isLoading = true
+  @ObservationIgnored private(set) var initialAudioVolume: Float?
+  @ObservationIgnored private var didPrepareOpeningAudio = false
+  @ObservationIgnored var isClosingWithFade = false
+
+  func prepareOpeningAudio() {
+    guard !didPrepareOpeningAudio else { return }
+    didPrepareOpeningAudio = true
+    initialAudioVolume = player.volume
+    player.volume = 0
+  }
+
+  func fadeInOpeningAudio(milliseconds: Int) async {
+    guard let volume = initialAudioVolume, !isClosingWithFade else { return }
+    initialAudioVolume = nil
+    defer { if !isClosingWithFade { player.volume = volume } }
+    do {
+      try await player.fadePreviewVolume(to: volume, milliseconds: milliseconds) { !self.isClosingWithFade }
+    } catch { return }
+  }
+
   var presentationState: PlaybackPresentationState {
     .init(isLoading: isLoading, isUnavailable: isOffline || errorMessage != nil)
   }

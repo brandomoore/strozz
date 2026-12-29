@@ -915,7 +915,11 @@ Later account changes and manual refresh still
 reload Home. Following's loading indicator finishes when its live cards and
 avatars arrive, while category metadata continues for personalization without
 keeping the visible row in a loading state. Moving quickly across cards skips
-preview requests. Pausing on a live card for two seconds starts a muted preview.
+preview requests. Pausing on a live card for two seconds starts a preview.
+Sound fades in when video is ready. Turn it off under **Settings → Watching →
+Preview Audio**. Fullscreen sound still fades in and out with previews muted.
+Selecting a playing preview expands it into the player while
+the full-quality stream loads. Back shrinks the last frame into the card.
 
 On Apple TV, selecting a stream requests exclusive playback audio. If another
 app interrupts that initial handoff, Strozz makes one bounded reactivation

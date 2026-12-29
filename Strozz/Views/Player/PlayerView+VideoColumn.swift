@@ -79,7 +79,10 @@ extension PlayerView {
               .task {
                 defer { opening.finish() }
                 while !opening.finished {
-                  if !model.isLoading, opening.destination?.isReadyForDisplay == true { return }
+                  if !model.isLoading, opening.destination?.isReadyForDisplay == true {
+                    do { try await opening.handOver(to: model) } catch { return }
+                    return
+                  }
                   if opening.preview.player.timeControlStatus != .playing { return }
                   do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
                 }
@@ -89,6 +92,10 @@ extension PlayerView {
             loadingSurface
               .onAppear { openingPreview?.finish() }
           }
+        }
+        .task(id: model.presentationState == .ready && openingPreview?.finished != false) {
+          guard model.presentationState == .ready, openingPreview?.finished != false else { return }
+          await model.fadeInOpeningAudio(milliseconds: 320)
         }
 
       if isAudioOnlyActive, !isLoading, errorMessage == nil, !isOffline {

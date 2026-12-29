@@ -70,8 +70,30 @@ extension PlayerView {
   }
 
   func closePlayer() {
-    if let context = model.multiviewContext { context.onClose?() }
-    else { dismiss() }
+    if let context = model.multiviewContext { context.onClose?(); return }
+    guard !model.isClosingWithFade else { return }
+    let audible = openingPreview.flatMap { $0.finished || $0.preview.player.isMuted ? nil : $0.preview.player } ?? player
+    guard !isVOD, !audible.isMuted, audible.volume > 0, audible.timeControlStatus == .playing else {
+      dismissPlayerToCard()
+      return
+    }
+    model.isClosingWithFade = true
+    Task { @MainActor in
+      do { try await audible.fadePreviewVolume(to: 0, milliseconds: 100) } catch { return }
+      dismissPlayerToCard()
+    }
+  }
+
+  private func dismissPlayerToCard() {
+    if !reduceMotion, !isVOD, !isUsingAltSource, !isAudioOnlyActive, !isOffline, errorMessage == nil,
+      model.presentationState == .ready || openingPreview?.finished == false,
+      currentLiveTarget.platform == initialPlatform,
+      currentLiveTarget.channel.caseInsensitiveCompare(channel) == .orderedSame,
+      openingPreview?.collapse(output: playerItemVideoOutput) == true {
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) { dismiss() }
+    } else { dismiss() }
   }
 
   func requestMultiviewFocus(_ target: Focusable) {

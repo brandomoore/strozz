@@ -85,6 +85,7 @@ enum PersistenceKey {
 
   static let lowLatencyProxyEnabled = "lowLatencyProxyEnabled"
   static let streamRewindEnabled = "streamRewindEnabled"
+  static let previewAudio = "previewAudio"
 
   /// Auto-select a creator's YouTube simulcast as the default playback source
   /// when one is live (generally lower latency than the proxied Twitch path).

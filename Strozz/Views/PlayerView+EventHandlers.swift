@@ -136,6 +136,7 @@ extension PlayerView {
         }
         model.channelMetadataTask?.cancel()
         model.channelMetadataTask = Task { await refreshChannelMetadata() }
+        if model.multiviewContext == nil { model.prepareOpeningAudio() }
         await loadInitialSource()
       }
       if !isMultiviewCompact { focus = .video }

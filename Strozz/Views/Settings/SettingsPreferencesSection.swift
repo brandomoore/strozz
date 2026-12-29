@@ -35,6 +35,7 @@ struct SettingsPreferencesSection: View {
     case language
     case recommendations(Bool)
     case chat(Bool)
+    case previewAudio(Bool)
     case streamSource(Bool)
     case alerts(GoLiveNotificationSettings.Mode)
     case solidBackgrounds(Bool)
@@ -43,6 +44,7 @@ struct SettingsPreferencesSection: View {
   @AppStorage(StreamCardSize.storageKey) private var streamCardSizeRaw = StreamCardSize.fallback.rawValue
   @AppStorage(CardPresentation.storageKey) private var cardPresentationRaw = CardPresentation.fallback.rawValue
   @AppStorage(PersistenceKey.showChatByDefault) private var showChatByDefault = true
+  @AppStorage(PersistenceKey.previewAudio) private var previewAudio = true
   @AppStorage(RecommendationPreferences.enabledDefaultsKey) private var personalizedRecommendationsEnabled = true
   @AppStorage(StreamLanguagePreference.storageKey) private var streamLanguage = StreamLanguagePreference.deviceDefault()
   @AppStorage(PersistenceKey.preferYouTubeSource) private var preferYouTubeSource = true
@@ -81,6 +83,9 @@ struct SettingsPreferencesSection: View {
       recommendationsRow
         .padding(.vertical, 24)
     case .watching:
+      previewAudioRow
+        .padding(.vertical, 24)
+      groupDivider
       chatRow
         .padding(.vertical, 24)
       groupDivider
@@ -290,6 +295,20 @@ struct SettingsPreferencesSection: View {
     }
     .fullScreenCover(isPresented: $showGoLiveOptions) {
       GoLiveAlertsSetupView(follows: follows, settings: goLiveSettings, auth: auth)
+    }
+  }
+
+  private var previewAudioRow: some View {
+    SettingRow(title: "Preview Audio", subtitle: nil) {
+      ForEach([true, false], id: \.self) { on in
+        Button {
+          previewAudio = on
+        } label: {
+          SettingPill(title: on ? "On" : "Off", isSelected: previewAudio == on)
+        }
+        .settingPillStyle(isSelected: previewAudio == on)
+        .focused($focusedControl, equals: .previewAudio(on))
+      }
     }
   }
 
