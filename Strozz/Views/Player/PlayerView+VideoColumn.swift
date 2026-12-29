@@ -37,8 +37,22 @@ extension PlayerView {
     if usesDirectMultiviewVideoLayer() {
       PreviewVideoSurface(player: player)
     } else {
-      VideoSurface(player: player)
+      VideoSurface(player: player, openingPreview: openingPreview)
     }
+  }
+
+  private var loadingSurface: some View {
+    StreamLoadingView(
+      posterURL: model.livePlatform == .kick ? nil : posterURL,
+      avatarURL: channelAvatarURL,
+      title: isVOD ? activeVOD?.title : offlineDisplayName,
+      isLoading: isLoading
+    )
+    .padding(.trailing, isMultiviewCompact ? 0 : loadingChatInset)
+    .opacity(model.presentationState == .loading ? 1 : 0)
+    .allowsHitTesting(false)
+    .accessibilityHidden(model.presentationState != .loading)
+    .animation(nil, value: isLoading)
   }
 
   private var videoColumnContent: some View {
@@ -55,17 +69,26 @@ extension PlayerView {
         // escaping to fullscreen. Reveal video as soon as native playback
         // starts; fading this cover would hide video that's already audible.
         .overlay {
-          StreamLoadingView(
-            posterURL: model.livePlatform == .kick ? nil : posterURL,
-            avatarURL: channelAvatarURL,
-            title: isVOD ? activeVOD?.title : offlineDisplayName,
-            isLoading: isLoading
-          )
-          .padding(.trailing, isMultiviewCompact ? 0 : loadingChatInset)
-          .opacity(model.presentationState == .loading ? 1 : 0)
-          .allowsHitTesting(false)
-          .accessibilityHidden(model.presentationState != .loading)
-          .animation(nil, value: isLoading)
+          if let opening = openingPreview, !opening.finished, opening.preview.isReady,
+            !isOffline, errorMessage == nil, !isUsingAltSource, !isAudioOnlyActive,
+            !isUserPaused, backgroundedAt == nil,
+            activeChannel.isEmpty || activeChannel.lowercased() == channel.lowercased() {
+            ExpandingPreview(opening: opening, reduceMotion: reduceMotion)
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
+              .task {
+                defer { opening.finish() }
+                while !opening.finished {
+                  if !model.isLoading, opening.destination?.isReadyForDisplay == true { return }
+                  if opening.preview.player.timeControlStatus != .playing { return }
+                  do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
+                }
+              }
+              .onDisappear { opening.finish() }
+          } else {
+            loadingSurface
+              .onAppear { openingPreview?.finish() }
+          }
         }
 
       if isAudioOnlyActive, !isLoading, errorMessage == nil, !isOffline {

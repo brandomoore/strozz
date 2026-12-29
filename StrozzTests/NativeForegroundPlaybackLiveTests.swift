@@ -5,6 +5,75 @@ import XCTest
 
 @MainActor
 final class NativeForegroundPlaybackLiveTests: XCTestCase {
+  func testOptInFocusedCardExpandsWithoutReplacingItsVideo() async throws {
+    guard ProcessInfo.processInfo.environment["STROZZ_TIME_LIVE_START"] == "1" else {
+      throw XCTSkip("Enable STROZZ_TIME_LIVE_START=1 for muted preview handoff.")
+    }
+    let channels = try await RecommendationsService.fetchRecommendedChannels(limit: 12)
+    let channel = try XCTUnwrap(channels.first)
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    let registry = CardPreviewRegistry()
+    let environment = AppEnvironment()
+    let card = StreamChannelCard(channel: channel, isFocused: true)
+      .frame(width: 420, height: 320)
+      .environment(\.cardPreviews, registry)
+      .environment(environment)
+    let presenter = UIHostingController(rootView: card)
+    window.rootViewController = presenter
+    window.makeKeyAndVisible()
+    defer {
+      registry.opening?.finish()
+      window.isHidden = true
+      window.rootViewController = nil
+      previous?.makeKey()
+    }
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertNil(registry.card)
+    for _ in 0..<240 {
+      if registry.card?.preview?.isReady == true, registry.card?.video.isReadyForDisplay == true,
+        registry.card?.preview?.player.timeControlStatus == .playing { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    let source = try XCTUnwrap(registry.card)
+    XCTAssertEqual(source.key, channel.channelKey)
+    XCTAssertEqual(source.preview?.player.timeControlStatus, .playing)
+    let item = try XCTUnwrap(source.preview?.player.currentItem)
+    XCTAssertNil(registry.claim("kick:\(channel.login)"))
+    let start = ContinuousClock.now
+    let opening = try XCTUnwrap(registry.claim(channel.channelKey))
+    XCTAssertNil(registry.claim(channel.channelKey))
+    let model = PlayerModel()
+    model.player.isMuted = true
+    let view = PlayerView(channel: channel.login, auth: environment.auth, openingPreview: opening, model: model)
+    let host = UIHostingController(rootView: view.environment(environment))
+    host.modalPresentationStyle = .fullScreen
+    presenter.present(host, animated: false)
+    for _ in 0..<150 {
+      if opening.video.superlayer !== source.layer, opening.video.superlayer != nil,
+        opening.video.animation(forKey: "expand") == nil { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    print("LIVE_EXPANSION \(start.duration(to: .now))")
+    XCTAssertLessThan(start.duration(to: .now), .milliseconds(1500))
+    XCTAssertTrue(opening.video === source.video)
+    XCTAssertTrue(opening.video.isReadyForDisplay)
+    XCTAssertTrue(opening.preview.player.currentItem === item)
+    XCTAssertTrue(opening.preview.player.isMuted)
+    XCTAssertGreaterThan(opening.video.bounds.width, opening.frame.width)
+    for _ in 0..<150 {
+      if opening.finished { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertTrue(opening.finished)
+    XCTAssertNil(opening.preview.player.currentItem)
+    XCTAssertTrue(opening.destination?.isReadyForDisplay == true)
+    XCTAssertFalse(model.isLoading)
+    model.player.pause()
+    presenter.dismiss(animated: false)
+  }
+
   func testOptInSelectionToVisibleLiveVideo() async throws {
     guard ProcessInfo.processInfo.environment["STROZZ_TIME_LIVE_START"] == "1" else {
       throw XCTSkip("Enable STROZZ_TIME_LIVE_START=1 for muted live startup timing.")

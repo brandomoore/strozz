@@ -114,6 +114,7 @@ struct StreamChannelCard: View {
   @Environment(\.glassDisabled) private var glassDisabled
   @Environment(\.multiviewLineup) private var multiviewLineup
   @Environment(\.streamPreviewsEnabled) private var streamPreviewsEnabled
+  @Environment(\.cardPreviews) private var cardPreviews
   @AppStorage(CardPresentation.storageKey) private var presentationRaw = CardPresentation.fallback.rawValue
   @State private var nativePreview: NativeLivePreview?
   private static let previewLogger = Logger(subsystem: "com.thatcube.Strozz", category: "native-preview")
@@ -285,7 +286,9 @@ struct StreamChannelCard: View {
       }
       .overlay {
         if let nativePreview {
-          PreviewVideoSurface(player: nativePreview.player, cornerRadius: activeMediaCornerRadius)
+          CardPreviewSurface(preview: nativePreview, key: channel.channelKey,
+            registry: cardPreviews, cornerRadius: activeMediaCornerRadius)
+            .id(ObjectIdentifier(nativePreview))
             .opacity(nativePreview.isReady ? 1 : 0)
             .animation(.easeInOut(duration: 0.24), value: nativePreview.isReady)
             .transition(.opacity)
@@ -406,12 +409,13 @@ struct StreamChannelCard: View {
   @MainActor
   private func stopPreviewPlayback() {
     guard let nativePreview else { return }
-    nativePreview.stop()
+    if cardPreviews?.opening?.preview !== nativePreview { nativePreview.stop() }
     self.nativePreview = nil
   }
 }
 
 extension EnvironmentValues {
+  @Entry var cardPreviews: CardPreviewRegistry? = nil
   @Entry var streamPreviewsEnabled = true
 }
 

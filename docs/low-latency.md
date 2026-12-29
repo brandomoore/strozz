@@ -342,7 +342,11 @@ iOS SDK. Provider availability and stream formats can change.
   clock progress still gates rate changes. For muted live timing, enable
   `STROZZ_TIME_LIVE_START=1` and `STROZZ_MUTE_PLAYBACK=1` in
   `NativeForegroundPlaybackLiveTests`. Pre-resolution only requests the
-  preview URL; it does not start a preview player.
+  preview URL; it does not start a preview player. The separate focused-card
+  test waits for a real muted preview. On selection its video layer expands
+  into the TV player while AVKit starts independently. The preview stops on
+  display readiness, dismissal, failure or after six seconds. Navigation
+  does not start a second player or change the preview delay.
   On TV, preserve a paused or rewound position when it can be restored. If the
   fresh foreground item cannot restore it, `native_hls_position_restore_to_live`
   marks automatic live startup. A newer pause or seek takes precedence. Explicit

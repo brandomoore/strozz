@@ -44,6 +44,26 @@ struct HomeView: View {
   private var goLive: GoLiveWatcher { environment.goLive }
   private var goLiveSettings: GoLiveNotificationSettings { environment.goLiveSettings }
   @State private var selectedChannel: FollowedChannel?
+  @State private var previews = CardPreviewRegistry()
+  @State private var openingPreview: OpeningPreview?
+
+  private var cardSelection: Binding<FollowedChannel?> {
+    Binding(get: { selectedChannel }, set: { channel in
+      guard let channel else { selectedChannel = nil; return }
+      openCard(channel)
+    })
+  }
+
+  private func openCard(_ channel: FollowedChannel) {
+    guard selectedChannel == nil else { return }
+    let preview = previews.claim(channel.channelKey)
+    var transaction = Transaction()
+    transaction.disablesAnimations = preview != nil
+    withTransaction(transaction) {
+      openingPreview = preview
+      selectedChannel = channel
+    }
+  }
   @State private var channelPageTarget: ChannelPageTarget?
   @State private var pendingWatchChannel: FollowedChannel?
   @State private var multiview = MultiviewLineup()
@@ -128,6 +148,7 @@ struct HomeView: View {
   var body: some View {
     ZStack {
       homeContent
+        .environment(\.cardPreviews, previews)
         .environment(\.streamPreviewsEnabled, !isPresentingPlayer)
         .environment(\.liveThumbnailRefreshEnabled, !isPresentingPlayer)
         .opacity(multiview.isShowingPlayback ? 0 : 1)
@@ -228,13 +249,13 @@ struct HomeView: View {
             .navigationDestination(for: TwitchCategory.self) { category in
               CategoryStreamsView(
                 category: category,
-                selectedChannel: $selectedChannel,
+                selectedChannel: cardSelection,
                 channelPageTarget: $channelPageTarget
               )
             }
             .navigationDestination(isPresented: $showingFollowingDirectory) {
               FollowingDirectoryView(
-                selectedChannel: $selectedChannel,
+                selectedChannel: cardSelection,
                 channelPageTarget: $channelPageTarget
               )
               .environment(environment)
@@ -248,7 +269,7 @@ struct HomeView: View {
 
       tabContainer {
         BrowseView(
-          selectedChannel: $selectedChannel,
+          selectedChannel: cardSelection,
           channelPageTarget: $channelPageTarget
         )
       }
@@ -259,7 +280,7 @@ struct HomeView: View {
 
       tabContainer {
         SearchView(
-          selectedChannel: $selectedChannel,
+          selectedChannel: cardSelection,
           channelPageTarget: $channelPageTarget
         )
       }
@@ -459,10 +480,13 @@ struct HomeView: View {
       Task { await refreshHomeSections(force: true) }
     }
     .fullScreenCover(item: $selectedChannel, onDismiss: {
+      openingPreview?.finish()
+      openingPreview = nil
       handlePlayerDismissal()
       startPendingMultiview()
     }) { channel in
       PlayerView(channel: channel.login, auth: auth, goLive: goLive, posterURL: channel.thumbnailURL,
+        openingPreview: openingPreview,
         initialPlatform: channel.platform, onQualifiedWatch: { watchHistory.record(channel) })
         .environment(\.themePalette, resolvedPalette)
     }
@@ -580,7 +604,7 @@ struct HomeView: View {
             waitingForRoster: homeStreamsInitiallyLoading,
             rail: rail,
             style: railStyle,
-            onWatch: { selectedChannel = $0 },
+            onWatch: openCard,
             onGoToChannel: { channelPageTarget = ChannelPageTarget(channel: $0) },
             onNotInterested: { markNotInterested($0) },
             focusedItemID: $focusedItemID
@@ -590,7 +614,7 @@ struct HomeView: View {
             waitingForRoster: homeStreamsInitiallyLoading,
             rail: rail,
             style: railStyle,
-            onWatch: { selectedChannel = $0 },
+            onWatch: openCard,
             onGoToChannel: { channelPageTarget = ChannelPageTarget(channel: $0) },
             onNotInterested: { markNotInterested($0) },
             focusedItemID: $focusedItemID
@@ -646,7 +670,7 @@ struct HomeView: View {
     if isYouTubeOnly(channel) {
       playYouTube(channel)
     } else {
-      selectedChannel = channel
+      openCard(channel)
     }
   }
 

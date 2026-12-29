@@ -51,6 +51,7 @@ struct PlayerView: View {
   /// the hand-off looks seamless (the channel's frame fills immediately) instead
   /// of flashing a black "Loading…" screen.
   var posterURL: URL? = nil
+  var openingPreview: OpeningPreview? = nil
   var initialPlatform: LivePlatform = .twitch
   var onQualifiedWatch: (() -> Void)? = nil
   @State var showKickChannelInfo = false
