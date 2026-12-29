@@ -9,6 +9,7 @@ import Observation
 final class NativeLivePreview {
   private(set) var player = AVPlayer()
   private(set) var isReady = false
+  private(set) var returnedFromPlayer = false
   private(set) var isNative = false
   private(set) var errorMessage: String?
   private(set) var fallbackReason: String?
@@ -27,6 +28,39 @@ final class NativeLivePreview {
     player.actionAtItemEnd = .pause
     player.automaticallyWaitsToMinimizeStalling = true
   }
+
+  #if os(tvOS)
+  /// Keep the playing item and its resource-loader delegate together. The
+  /// fullscreen player already aligned it; a second live seek would interrupt it.
+  init(returning player: AVPlayer, engine: NativeLowLatencyHLS, item: AVPlayerItem,
+       output: AVPlayerItemVideoOutput) {
+    self.player = player
+    self.engine = engine
+    player.allowsExternalPlayback = false
+    player.actionAtItemEnd = .pause
+    item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+    isNative = true
+    isReady = true
+    muteForReturn()
+    let request = generation
+    task = Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await monitor(item, output: output, request: request, alreadyAligned: true)
+      } catch {
+        guard isCurrent(request) else { return }
+        Self.logger.warning("Returned preview lost playback: \((error as NSError).code)")
+        stop()
+        errorMessage = "Live preview unavailable."
+      }
+    }
+  }
+
+  func muteForReturn() {
+    returnedFromPlayer = true
+    player.isMuted = true
+  }
+  #endif
 
   func start(url: URL, refresh: @escaping @MainActor (Bool) async throws -> URL) {
     stop()
@@ -128,7 +162,12 @@ final class NativeLivePreview {
     item.add(output)
     player.replaceCurrentItem(with: item)
     player.play()
-    var aligned = false
+    try await monitor(item, output: output, request: request, alreadyAligned: false)
+  }
+
+  private func monitor(_ item: AVPlayerItem, output: AVPlayerItemVideoOutput,
+                       request: UUID, alreadyAligned: Bool) async throws {
+    var aligned = alreadyAligned
     var receivedFrame = false
     var lastFrame = ProcessInfo.processInfo.systemUptime
     let started = lastFrame

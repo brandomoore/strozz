@@ -85,11 +85,17 @@ extension PlayerView {
   }
 
   private func dismissPlayerToCard() {
-    if !reduceMotion, !isVOD, !isUsingAltSource, !isAudioOnlyActive, !isOffline, errorMessage == nil,
+    guard !isVOD, !isUsingAltSource, !isAudioOnlyActive, !isOffline, errorMessage == nil,
+      !isUserPaused, pinnedToLive, backgroundedAt == nil,
       model.presentationState == .ready || openingPreview?.finished == false,
       currentLiveTarget.platform == initialPlatform,
-      currentLiveTarget.channel.caseInsensitiveCompare(channel) == .orderedSame,
-      openingPreview?.collapse(output: playerItemVideoOutput) == true {
+      currentLiveTarget.channel.caseInsensitiveCompare(channel) == .orderedSame else {
+      dismiss()
+      return
+    }
+    let animated = !reduceMotion && openingPreview?.collapse() == true
+    cardPreviews?.returnToCard(multiviewChannel.channelKey, model: model, opening: openingPreview)
+    if animated {
       var transaction = Transaction()
       transaction.disablesAnimations = true
       withTransaction(transaction) { dismiss() }

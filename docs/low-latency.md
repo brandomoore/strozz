@@ -347,8 +347,9 @@ iOS SDK. Provider availability and stream formats can change.
   audio fades in by default. On selection its video layer expands
   into the TV player while AVKit starts independently at zero volume. The
   preview fades out before foreground audio fades in. The preview stops on
-  display readiness, dismissal, failure or after six seconds. Back animates
-  the last decoded frame to the original card without keeping playback alive.
+  display readiness, dismissal, failure or after six seconds. Back transfers
+  the playing native item and origin to the matching focused card, muted.
+  Focus loss stops it; an unclaimed return expires after two seconds.
   Reduce Motion skips both animations. Navigation
   does not start a second player or change the preview delay.
   On TV, preserve a paused or rewound position when it can be restored. If the

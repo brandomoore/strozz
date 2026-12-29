@@ -490,6 +490,7 @@ struct HomeView: View {
       PlayerView(channel: channel.login, auth: auth, goLive: goLive, posterURL: channel.thumbnailURL,
         openingPreview: openingPreview,
         initialPlatform: channel.platform, onQualifiedWatch: { watchHistory.record(channel) })
+        .environment(\.cardPreviews, previews)
         .environment(\.themePalette, resolvedPalette)
     }
     .fullScreenCover(item: $channelPageTarget, onDismiss: {

@@ -51,6 +51,46 @@ struct VideoSurface: UIViewControllerRepresentable {
 final class CardPreviewRegistry {
   weak var card: CardPreviewHost?
   weak var opening: OpeningPreview?
+  private var returning: (key: String, preview: NativeLivePreview)?
+
+  func returnToCard(_ key: String, model: PlayerModel, opening: OpeningPreview?) {
+    let preview: NativeLivePreview
+    if let opening, !opening.finished, opening.preview.player.timeControlStatus == .playing {
+      preview = opening.releaseToCard()
+    } else {
+      guard model.isUsingNativeHLS, model.nativeStartupComplete,
+        let engine = model.nativeHLS, let item = model.player.currentItem,
+        model.player.timeControlStatus == .playing, !model.player.isExternalPlaybackActive,
+        let output = model.playerItemVideoOutput, item.outputs.contains(output) else { return }
+      // Fence callbacks from the old origin before fullscreen teardown touches
+      // the model. Only the card now owns the playing item and its frame tap.
+      model.nativeGeneration = UUID()
+      model.nativeHLS = nil
+      model.playerItemVideoOutput = nil
+      preview = NativeLivePreview(returning: model.player, engine: engine, item: item, output: output)
+      model.player = AVPlayer()
+    }
+    returning?.preview.stop()
+    returning = (key, preview)
+    // Focus restoration may never arrive (e.g. the card left the live row).
+    Task {
+      do { try await Task.sleep(for: .seconds(2)) } catch { return }
+      guard returning?.preview === preview else { return }
+      returning = nil
+      preview.stop()
+    }
+  }
+
+  func takeReturningPreview(for key: String) -> NativeLivePreview? {
+    guard let pending = returning else { return nil }
+    returning = nil
+    guard key == pending.key, pending.preview.isReady else {
+      pending.preview.stop()
+      return nil
+    }
+    opening = nil
+    return pending.preview
+  }
 
   func claim(_ key: String) -> OpeningPreview? {
     guard let card, card.key == key, let window = card.window,
@@ -154,51 +194,48 @@ final class OpeningPreview {
     await model.fadeInOpeningAudio(milliseconds: silentPreview ? 320 : 120)
   }
 
-  func finish() {
-    guard !finished else { return }
+  func releaseToCard() -> NativeLivePreview {
+    preview.muteForReturn()
+    detach()
+    return preview
+  }
+
+  private func detach() {
     finished = true
     video.removeFromSuperlayer()
     video.player = nil
+  }
+
+  func finish() {
+    guard !finished else { return }
+    detach()
     preview.stop()
   }
 
-  /// AVKit releases the item on dismissal. Keep just its last decoded frame
-  /// above the returning Home view, without retaining playback or taking focus.
-  func collapse(output: AVPlayerItemVideoOutput?) -> Bool {
+  /// Keep rendering from the same decoder above Home until focus is restored.
+  func collapse() -> Bool {
     guard let destination,
       let view = destination.viewIfLoaded, !view.bounds.isEmpty, let window = view.window,
-      let item = (finished ? destination.player : preview.player)?.currentItem
+      let player = finished ? destination.player : preview.player,
+      player.timeControlStatus == .playing
     else { return false }
-    let tap = finished ? output : item.outputs.compactMap { $0 as? AVPlayerItemVideoOutput }.first
-    guard finished ? destination.isReadyForDisplay : video.isReadyForDisplay,
-      let tap, item.outputs.contains(tap),
-      let buffer = tap.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil)
-    else { return false }
-    var format: CMVideoFormatDescription?
-    guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer,
-      formatDescriptionOut: &format) == noErr, let format else { return false }
-    var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-    var sample: CMSampleBuffer?
-    guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer,
-      formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
-      let sample else { return false }
-    sample.sampleAttachments[0][.displayImmediately] = true
-    let still = AVSampleBufferDisplayLayer()
-    still.videoGravity = .resizeAspect
+    let live = AVPlayerLayer(player: player)
     if !finished, let parent = video.superlayer, let presentation = video.presentation() {
-      still.frame = parent.convert(presentation.frame, to: window.layer)
+      live.frame = parent.convert(presentation.frame, to: window.layer)
     } else {
-      still.frame = view.convert(view.bounds, to: window)
+      live.frame = view.convert(view.bounds, to: window)
     }
-    guard !still.frame.isEmpty else { return false }
-    window.layer.addSublayer(still)
-    still.sampleBufferRenderer.enqueue(sample)
-    let transform = Self.cardTransform(from: still.frame, to: frame)
+    guard !live.frame.isEmpty else { return false }
+    window.layer.addSublayer(live)
+    let transform = Self.cardTransform(from: live.frame, to: frame)
     CATransaction.begin()
-    CATransaction.setCompletionBlock { still.removeFromSuperlayer() }
+    CATransaction.setCompletionBlock {
+      live.player = nil
+      live.removeFromSuperlayer()
+    }
     CATransaction.setDisableActions(true)
-    still.transform = transform
-    still.add(Self.animation(from: CATransform3DIdentity, to: transform), forKey: "collapse")
+    live.transform = transform
+    live.add(Self.animation(from: CATransform3DIdentity, to: transform), forKey: "collapse")
     CATransaction.commit()
     return true
   }

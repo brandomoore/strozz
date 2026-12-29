@@ -294,7 +294,7 @@ struct StreamChannelCard: View {
             .task(id: nativePreview.isReady && shouldPreview && previewAudioEnabled) {
               guard cardPreviews?.opening?.preview !== nativePreview else { return }
               let player = nativePreview.player
-              guard nativePreview.isReady, shouldPreview, previewAudioEnabled,
+              guard nativePreview.isReady, !nativePreview.returnedFromPlayer, shouldPreview, previewAudioEnabled,
                 ProcessInfo.processInfo.environment["STROZZ_MUTE_PLAYBACK"] != "1"
               else { player.isMuted = true; return }
               do {
@@ -387,6 +387,10 @@ struct StreamChannelCard: View {
   @MainActor
   private func preparePreview() async {
     guard nativePreview == nil else { return }
+    if let returning = cardPreviews?.takeReturningPreview(for: channel.channelKey) {
+      nativePreview = returning
+      return
+    }
     do {
       // Skip transient focus stops, but overlap resolution with the end of the hover.
       try await Task.sleep(for: .seconds(1))

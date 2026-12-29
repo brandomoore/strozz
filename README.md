@@ -919,7 +919,8 @@ preview requests. Pausing on a live card for two seconds starts a preview.
 Sound fades in when video is ready. Turn it off under **Settings → Watching →
 Preview Audio**. Fullscreen sound still fades in and out with previews muted.
 Selecting a playing preview expands it into the player while
-the full-quality stream loads. Back shrinks the last frame into the card.
+the full-quality stream loads. Back returns live video to the focused card,
+where it keeps playing silently until you move away.
 
 On Apple TV, selecting a stream requests exclusive playback audio. If another
 app interrupts that initial handoff, Strozz makes one bounded reactivation

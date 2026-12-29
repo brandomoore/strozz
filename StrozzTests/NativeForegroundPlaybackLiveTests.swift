@@ -47,11 +47,13 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     let window = UIWindow(windowScene: scene)
     let registry = CardPreviewRegistry()
     let environment = AppEnvironment()
-    let card = StreamChannelCard(channel: channel, isFocused: true)
-      .frame(width: 420, height: 320)
-      .environment(\.cardPreviews, registry)
-      .environment(environment)
-    let presenter = UIHostingController(rootView: card)
+    func card(focused: Bool) -> some View {
+      StreamChannelCard(channel: channel, isFocused: focused)
+        .frame(width: 420, height: 320)
+        .environment(\.cardPreviews, registry)
+        .environment(environment)
+    }
+    let presenter = UIHostingController(rootView: card(focused: true))
     window.rootViewController = presenter
     window.makeKeyAndVisible()
     defer {
@@ -104,18 +106,34 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     XCTAssertNil(opening.preview.player.currentItem)
     XCTAssertTrue(opening.destination?.isReadyForDisplay == true)
     XCTAssertFalse(model.isLoading)
-    XCTAssertTrue(opening.collapse(output: model.playerItemVideoOutput))
-    let still = try XCTUnwrap(window.layer.sublayers?.compactMap { $0 as? AVSampleBufferDisplayLayer }.last)
-    XCTAssertEqual(still.frame.midX, opening.frame.midX, accuracy: 1)
-    XCTAssertEqual(still.frame.midY, opening.frame.midY, accuracy: 1)
-    XCTAssertEqual(still.frame.width, opening.frame.width, accuracy: 1)
-    model.player.pause()
+    XCTAssertTrue(opening.collapse())
+    let live = try XCTUnwrap(window.layer.sublayers?.compactMap { $0 as? AVPlayerLayer }.last)
+    XCTAssertEqual(live.frame.midX, opening.frame.midX, accuracy: 1)
+    XCTAssertEqual(live.frame.midY, opening.frame.midY, accuracy: 1)
+    XCTAssertEqual(live.frame.width, opening.frame.width, accuracy: 1)
+    let fullscreenPlayer = model.player
+    let fullscreenItem = try XCTUnwrap(fullscreenPlayer.currentItem)
+    let position = fullscreenItem.currentTime().seconds
+    registry.returnToCard(channel.channelKey, model: model, opening: opening)
     presenter.dismiss(animated: false)
     try await Task.sleep(for: .milliseconds(150))
-    XCTAssertTrue(still.isReadyForDisplay)
-    XCTAssertNotNil(still.animation(forKey: "collapse"))
+    XCTAssertTrue(live.player === fullscreenPlayer)
+    XCTAssertTrue(live.isReadyForDisplay)
+    XCTAssertNotNil(live.animation(forKey: "collapse"))
     try await Task.sleep(for: .milliseconds(450))
-    XCTAssertNil(still.superlayer)
+    XCTAssertNil(live.superlayer)
+    let returned = try XCTUnwrap(registry.card?.preview)
+    XCTAssertTrue(returned.player === fullscreenPlayer)
+    XCTAssertTrue(returned.player.currentItem === fullscreenItem)
+    XCTAssertTrue(returned.player.isMuted)
+    XCTAssertTrue(registry.card?.video.isReadyForDisplay == true)
+    try await Task.sleep(for: .seconds(3))
+    XCTAssertGreaterThan(fullscreenItem.currentTime().seconds, position + 2)
+    presenter.rootView = card(focused: false)
+    for _ in 0..<50 where fullscreenPlayer.currentItem != nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertNil(fullscreenPlayer.currentItem)
   }
 
   func testOptInSelectionToVisibleLiveVideo() async throws {
