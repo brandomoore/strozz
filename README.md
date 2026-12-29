@@ -797,16 +797,17 @@ Edit [the supplied SVG master](Branding/strozz_logo.svg), not the generated PNGs
 Keep its 1024 × 1024 canvas, top-level `rect` for the purple background and
 three `use` elements for the lettering. They share one path in `defs` and
 apply the color, diagonal highlights and vertical gloss in order. No font is
-required. The [original PNG](Branding/strozz-reference.png) is a visual reference.
+required. The [PNG reference](Branding/strozz-reference.png) is an independent
+render of the 64 px stem design.
 
 The website uses the SVG directly. The generator renders the full square for
 mobile (1024 px) and in-app artwork (132 pt at 1×–3×). For other sizes it hides
 the background, renders at 3072 px, crops to the alpha bounds and scales the
 letters proportionally with Lanczos. The transparent splash uses 90% of its
 width. The tvOS icon matches Plozz's lowercase letter height (90 px on an
-800 × 480 tile), not its total width. Strozz's 832-unit wordmark has a 160-unit
-lowercase body excluding the tall `t`, so its width is 90 × 832 / 160 = 468 px
-(58.5%). Center the full wordmark, then lift it and its shadow by 8 px on
+800 × 480 tile), not its total width. Strozz's 848-unit wordmark has a 160-unit
+lowercase body excluding the tall `t`, so its width is 90 × 848 / 160 = 477 px
+(59.625%). Center the full wordmark, then lift it and its shadow by 8 px on
 the 480 px tile (proportionally at other sizes) to balance the tall `t`.
 The front layer sits above a blurred shadow and opaque purple
 back layer. Both Top Shelf banners use a wordmark 1.25 times the banner height

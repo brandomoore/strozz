@@ -14,9 +14,9 @@ from PIL import Image, ImageFilter
 ROOT = Path(__file__).resolve().parents[1]
 LOGO = ROOT / "Branding/strozz_logo.svg"
 ASSETS = ROOT / "Strozz/Assets.xcassets"
-# Plozz's lowercase body is 90 px on an 800 px tile. Strozz is 832 units wide
+# Plozz's lowercase body is 90 px on an 800 px tile. Strozz is 848 units wide
 # with a 160-unit body; the taller t is not part of that measurement.
-ICON_LOGO_FRACTION = (90 / 800) * (832 / 160)
+ICON_LOGO_FRACTION = (90 / 800) * (848 / 160)
 ICON_LIFT = 8 / 480  # Optical correction for the single tall t.
 TOP_SHELF_LOGO_FRACTION = 1.25  # relative to banner height
 

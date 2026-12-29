@@ -30,7 +30,7 @@ class BrandAssetsTests(unittest.TestCase):
         layer = brand_assets.centered_logo(logo, 400, 240, brand_assets.ICON_LOGO_FRACTION,
                                            lift=brand_assets.ICON_LIFT)
         left, top, right, bottom = layer.getbbox()
-        self.assertAlmostEqual(right - left, 234, delta=6)
+        self.assertAlmostEqual(right - left, 238.5, delta=6)
         self.assertGreaterEqual(left, 30)
         self.assertGreaterEqual(top, 20)
         self.assertLessEqual(right, 370)
