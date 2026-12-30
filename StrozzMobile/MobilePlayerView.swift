@@ -592,7 +592,7 @@ struct MobileVideoView: View {
     }
     .overlay {
       if isMinimized && showsControls {
-        MobilePlayerGlassContainer {
+        MobilePlayerGlassContainer(overVideo: true) {
           VStack {
             HStack {
               Button(action: onClose) { Icon(glyph: .x, size: 18).frame(width: 44, height: 44) }

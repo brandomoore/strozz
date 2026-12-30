@@ -42,6 +42,7 @@ struct MobilePlaybackModeButton: View {
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { isPresented = false } } }
       }
       .environment(\.themePalette, palette)
+      .environment(\.colorScheme, palette.isLight ? .light : .dark)
       .foregroundStyle(palette.chatSidePrimaryText)
       .presentationDetents([.medium])
     }

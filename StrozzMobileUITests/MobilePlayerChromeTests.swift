@@ -373,7 +373,9 @@ final class MobilePlayerChromeTests: XCTestCase {
     capture(app, "Native grouped glass player controls in light appearance")
     let topGroup = app.otherElements["mobile-player-top-actions"]
     let bottomGroup = app.otherElements["mobile-player-bottom-actions"]
-    try assertDarkGlyphVisible(app.buttons["mobile-go-live"])
+    try assertLightGlyphVisible(app.buttons["mobile-go-live"])
+    try assertLightGlyphVisible(app.buttons["mobile-play-pause"])
+    try assertLightGlyphVisible(app.buttons["AirPlay"])
     XCTAssertEqual(topGroup.frame.height, 44, accuracy: 1)
     XCTAssertEqual(topGroup.frame.minX, app.buttons["mobile-playback-mode"].frame.minX, accuracy: 1)
     XCTAssertEqual(topGroup.frame.maxX, topGroup.buttons["Close player"].frame.maxX, accuracy: 1)
@@ -386,7 +388,7 @@ final class MobilePlayerChromeTests: XCTestCase {
       XCTAssertTrue(button.exists)
       XCTAssertGreaterThanOrEqual(button.frame.width, 44)
       XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-      try assertDarkGlyphVisible(button)
+      try assertLightGlyphVisible(button)
     }
     let mute = app.buttons["mobile-mute"]
     let previousMuteLabel = mute.label
@@ -406,6 +408,7 @@ final class MobilePlayerChromeTests: XCTestCase {
     app.buttons["mobile-minimize-player"].tap()
     XCTAssertTrue(app.buttons["mobile-expand-player"].waitForExistence(timeout: 3))
     capture(app, "Mini-player glass buttons in light appearance")
+    try assertLightGlyphVisible(app.buttons["mobile-mini-play-pause"])
   }
 
   func testOptInPinchZoomKeepsActualLiveVideoVisible() throws {
@@ -592,7 +595,7 @@ final class MobilePlayerChromeTests: XCTestCase {
     XCTAssertEqual(chat.frame.width, originalWidth, accuracy: 2)
   }
 
-  private func assertDarkGlyphVisible(_ button: XCUIElement) throws {
+  private func assertLightGlyphVisible(_ button: XCUIElement) throws {
     let image = try XCTUnwrap(button.screenshot().image.cgImage)
     let width = image.width
     let height = image.height
@@ -603,16 +606,16 @@ final class MobilePlayerChromeTests: XCTestCase {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
       context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
     }
-    var darkPixels = 0
+    var lightPixels = 0
     for y in (height / 4)..<(height * 3 / 4) {
       for x in (width / 4)..<(width * 3 / 4) {
         let offset = (y * width + x) * 4
-        if pixels[offset + 3] > 200 && pixels[offset] < 80
-          && pixels[offset + 1] < 80 && pixels[offset + 2] < 80 { darkPixels += 1 }
+        if pixels[offset + 3] > 200 && pixels[offset] > 210
+          && pixels[offset + 1] > 210 && pixels[offset + 2] > 210 { lightPixels += 1 }
       }
     }
-    XCTAssertGreaterThan(darkPixels, max(3, width * height / 200),
-      "The light-theme glyph must remain visible above, not behind, the shared glass")
+    XCTAssertGreaterThan(lightPixels, max(3, width * height / 200),
+      "\(button.identifier) should keep a light glyph over video even in Light mode")
   }
 
   private func showSideChat(_ app: XCUIApplication) {

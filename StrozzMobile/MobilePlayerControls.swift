@@ -20,7 +20,7 @@ struct MobilePlayerControls: View {
   @AppStorage(PersistenceKey.showStreamDuration) private var showStreamDuration = true
 
   var body: some View {
-    MobilePlayerGlassContainer {
+    MobilePlayerGlassContainer(overVideo: true) {
       VStack(spacing: landscapeChannel == nil ? 8 : 4) {
         HStack(spacing: 4) {
           Button(action: onCollapse) {
@@ -212,8 +212,7 @@ private struct MobilePlayerVolumeSlider: UIViewRepresentable {
     context.coordinator.parent = self
     slider.value = value
     slider.accessibilityValue = Double(value).formatted(.percent.precision(.fractionLength(0)))
-    let color = UIColor.label.resolvedColor(with: UITraitCollection(
-      userInterfaceStyle: context.environment.colorScheme == .dark ? .dark : .light))
+    let color = context.environment.playerControlLabel
     slider.minimumTrackTintColor = color
     slider.maximumTrackTintColor = color.withAlphaComponent(0.25)
     if context.coordinator.thumbColor != color {
@@ -252,15 +251,31 @@ private struct MobilePlayerVolumeSlider: UIViewRepresentable {
   }
 }
 
+extension EnvironmentValues {
+  @Entry var playerGlassOverVideo = false
+
+  // UIKit controls can inherit the window's appearance instead of the video overlay's.
+  var playerControlLabel: UIColor {
+    UIColor.label.resolvedColor(with: UITraitCollection(
+      userInterfaceStyle: colorScheme == .dark ? .dark : .light))
+  }
+}
+
 struct MobilePlayerGlassContainer<Content: View>: View {
+  var overVideo = false
   @ViewBuilder let content: Content
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    if #available(iOS 26.0, *) {
-      GlassEffectContainer(spacing: 8) { content }
-    } else {
-      content
+    Group {
+      if #available(iOS 26.0, *) {
+        GlassEffectContainer(spacing: 8) { content }
+      } else {
+        content
+      }
     }
+    .environment(\.playerGlassOverVideo, overVideo)
+    .environment(\.colorScheme, overVideo ? .dark : colorScheme)
   }
 }
 
@@ -286,6 +301,7 @@ struct MobilePlayerGroupSurface: ViewModifier {
 
 struct MobilePlayerButtonAppearance: ViewModifier {
   let opaque: Bool
+  @Environment(\.playerGlassOverVideo) private var overVideo
 
   func body(content: Content) -> some View {
     if opaque {
@@ -293,7 +309,7 @@ struct MobilePlayerButtonAppearance: ViewModifier {
         .background(.background, in: Capsule())
         .overlay { Capsule().strokeBorder(.separator, lineWidth: 0.5).allowsHitTesting(false) }
     } else if #available(iOS 26.0, *) {
-      content.glassEffect(.regular.interactive(), in: Capsule())
+      content.glassEffect((overVideo ? Glass.clear : .regular).interactive(), in: Capsule())
     } else {
       content.background(.regularMaterial, in: Capsule())
     }
@@ -440,7 +456,6 @@ struct MobileQualitySheet: View {
 
 struct MobileAirPlayPicker: UIViewRepresentable {
   let onPresentation: (Bool) -> Void
-  private var foreground: UIColor { .label }
 
   func makeCoordinator() -> Coordinator { Coordinator(onPresentation: onPresentation) }
 
@@ -449,14 +464,12 @@ struct MobileAirPlayPicker: UIViewRepresentable {
     view.prioritizesVideoDevices = true
     view.delegate = context.coordinator
     view.accessibilityLabel = "AirPlay"
-    view.tintColor = foreground
-    view.activeTintColor = foreground
     return view
   }
 
   func updateUIView(_ view: AVRoutePickerView, context: Context) {
-    view.tintColor = foreground
-    view.activeTintColor = foreground
+    view.tintColor = context.environment.playerControlLabel
+    view.activeTintColor = context.environment.playerControlLabel
     context.coordinator.onPresentation = onPresentation
   }
 

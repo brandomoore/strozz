@@ -409,7 +409,8 @@ Player buttons use native interactive Liquid Glass, with adjacent top-right and
 bottom-right actions sharing one continuous glass capsule per group, not separate
 circles. Audio-mode actions use the same grouping. Each action retains its own
 44-point touch target. On iOS 26 or later, glass containers render the groups
-together. Reduce Transparency uses opaque theme-aware
+together. Over video, clear glass and light icons stay consistent across app
+themes, including in the mini-player. Reduce Transparency uses opaque
 surfaces, and older systems use regular material. This includes mini-player and
 audio/chat-mode controls; controls elsewhere in the app retain their existing style.
 
