@@ -85,6 +85,25 @@ final class MobileLoadingPresentationTests: XCTestCase {
     }
   }
 
+  func testPortraitScrimCoversTheMovingViewportInBothDirections() throws {
+    let expanded = CGRect(x: 0, y: 0, width: 432, height: 243)
+    let mini = CGRect(x: 180, y: 620, width: 240, height: 135)
+    var previous: Double?
+    for step in 0...16 {
+      let progress = CGFloat(8 - abs(8 - step)) / 8
+      let frame = MobileMiniPlayerLayout.interpolate(from: expanded, to: mini, progress: progress)
+      let image = try render(MobilePlayerControlScrim(hasBottomControls: true, reduceTransparency: false,
+        collapseProgress: progress).frame(width: frame.width, height: frame.height).background(Color.white))
+      let bottom = try luminance(image, x: image.width / 2, y: image.height - 1)
+      for x in [0, image.width / 2, image.width - 1] {
+        XCTAssertLessThan(try luminance(image, x: x, y: 0), 0.16)
+        XCTAssertEqual(try luminance(image, x: x, y: image.height - 2), bottom, accuracy: 0.02)
+      }
+      if let previous { XCTAssertLessThan(abs(bottom - previous), 0.2) }
+      previous = bottom
+    }
+  }
+
   func testMiniPlayerScrimFadesGraduallyAcrossTheTop() throws {
     let sizes: [(size: CGSize, fadeHeight: CGFloat)] = [
       (.init(width: 136, height: 76.5), 76.5),
@@ -98,7 +117,8 @@ final class MobileLoadingPresentationTests: XCTestCase {
         for (size, fadeHeight) in sizes {
           for hasError in [false, true] {
             let image = try render(
-              MobileMiniPlayerControlScrim(hasError: hasError, reduceTransparency: reduceTransparency)
+              MobilePlayerControlScrim(hasBottomControls: !hasError, reduceTransparency: reduceTransparency,
+                                       collapseProgress: 1, hasError: hasError)
                 .frame(width: size.width, height: size.height)
                 .background(Color.white)
                 .environment(\.themePalette, theme.palette(systemColorScheme: .light)))
@@ -150,7 +170,7 @@ final class MobileLoadingPresentationTests: XCTestCase {
       model.displayReady(true, for: model.player)
       let content = MobileVideoView(
         model: model, channel: channel, hideChat: .constant(false), isFullscreen: false,
-        isMinimized: true, isManipulating: false, videoController: MobileVideoController(), onCollapse: {},
+        isMinimized: true, collapseProgress: 1, isManipulating: false, videoController: MobileVideoController(), onCollapse: {},
         onClose: {}, onExpand: {}, onCollapseDragChanged: { _ in }, onCollapseDragEnded: { _ in },
         onFullscreen: {}, onScene: { _ in }, onLayout: { _ in })
         .frame(width: 240, height: 135)
@@ -178,7 +198,7 @@ final class MobileLoadingPresentationTests: XCTestCase {
       let palette = theme.palette(systemColorScheme: .light)
       let content = MobileVideoView(
         model: model, channel: channel, hideChat: .constant(false),
-        isFullscreen: false, isMinimized: false, isManipulating: false,
+        isFullscreen: false, isMinimized: false, collapseProgress: 0, isManipulating: false,
         videoController: MobileVideoController(), onCollapse: {},
         onClose: {}, onExpand: {}, onCollapseDragChanged: { _ in }, onCollapseDragEnded: { _ in },
         onFullscreen: {}, onScene: { _ in }, onLayout: { _ in }
@@ -224,7 +244,7 @@ final class MobileLoadingPresentationTests: XCTestCase {
     model.displayReady(true, for: model.player)
     let host = UIHostingController(rootView: MobileVideoView(
       model: model, channel: channel, hideChat: .constant(false),
-      isFullscreen: false, isMinimized: false, isManipulating: false,
+      isFullscreen: false, isMinimized: false, collapseProgress: 0, isManipulating: false,
       videoController: controller, onCollapse: {}, onClose: {}, onExpand: {},
       onCollapseDragChanged: { _ in }, onCollapseDragEnded: { _ in },
       onFullscreen: {}, onScene: { _ in }, onLayout: { _ in },

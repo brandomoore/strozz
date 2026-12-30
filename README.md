@@ -533,6 +533,10 @@ floating tab bar while leaving enough end-of-feed clearance to reach the last ca
 For you / Following pins below the status bar as you scroll; the Strozz heading and
 category filters scroll away.
 
+Home loads nearby live thumbnails ahead of scrolling in either direction and
+reuses recent images when you scroll back. Late images fade in. Tap a live
+card to expand it into the player. Reduce Motion skips both animations.
+
 Mobile loading placeholders use the same artwork and reserved text-line sizes as
 the loaded cards. Live-followed shortcuts remember the last successful live count
 per account (up to six) and reserve that many skeleton cards while loading.
@@ -548,7 +552,7 @@ reserving an empty status row or changing the chat viewport.
 
 Swipe down anywhere over the live video, or tap its down chevron, to shrink it into
 Strozz's in-app mini-player and return to the page you opened the stream from.
-The same video surface follows your pull smoothly; a short pull springs back, and
+The video and its control shading follow your pull together; a short pull springs back, and
 Reduce Motion skips the resizing animation. The mini-player's pause and close
 controls fade away after four seconds of playback. Tap once to reveal hidden
 controls, then tap the video again to expand it. Dragging or pinching also reveals

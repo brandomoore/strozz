@@ -7,6 +7,7 @@ struct MobileNavigationLayoutFixture: View {
   @State private var compactColumn = NavigationSplitViewColumn.detail
   @State private var narrow = false
   @State private var session: MobilePlaybackSession?
+  @State private var openingSource = MobileOpeningSource()
   @State private var auth = TwitchAuthSession()
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.horizontalSizeClass) private var sizeClass
@@ -29,12 +30,14 @@ struct MobileNavigationLayoutFixture: View {
       MobileNavigationFixtureTabs(selection: $selection, visibility: $visibility, compactColumn: $compactColumn,
         isTablet: tablet, isInteractive: session?.isExpanded != true,
         sidebar: sidebar, state: state, channels: channels, onSelect: select)
+      .environment(\.mobileOpeningSource, openingSource)
       .allowsHitTesting(session?.isExpanded != true)
       .accessibilityHidden(session?.isExpanded == true)
       .overlay {
         if let session, let channel = session.channel {
-          MobilePlayerView(channel: channel, session: session)
+          MobilePlayerView(channel: channel, session: session, openingFrame: openingSource.frame)
             .id(ObjectIdentifier(session.model))
+            .onAppear { openingSource.frame = nil }
         }
       }
       .overlay(alignment: .bottomTrailing) {

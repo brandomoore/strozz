@@ -17,7 +17,6 @@ struct MobilePlayerControls: View {
   var landscapeChannel: FollowedChannel? = nil
   var onModePresentation: (Bool) -> Void = { _ in }
   var onVolumeInteraction: (Bool) -> Void = { _ in }
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @AppStorage(PersistenceKey.showStreamDuration) private var showStreamDuration = true
 
   var body: some View {
@@ -129,10 +128,6 @@ struct MobilePlayerControls: View {
     .buttonStyle(.plain)
     .padding(landscapeChannel == nil ? 10 : 6)
     .safeAreaPadding(.bottom, isFullscreen && landscapeChannel == nil ? nil : 0)
-    .background {
-      MobilePlayerControlScrim(hasBottomControls: model.presentationState == .ready,
-                               reduceTransparency: reduceTransparency)
-    }
   }
 }
 
@@ -320,41 +315,28 @@ struct MobileControlSurface: ViewModifier {
   }
 }
 
+@Animatable
 struct MobilePlayerControlScrim: View {
   let hasBottomControls: Bool
   let reduceTransparency: Bool
-  @Environment(\.themePalette) private var palette
+  var collapseProgress: CGFloat = 0
+  @AnimatableIgnored var hasError = false
+  @AnimatableIgnored @Environment(\.themePalette) private var palette
 
   var body: some View {
     let strength = reduceTransparency ? 1.25 : 1.0
-    LinearGradient(stops: [
-      .init(color: palette.videoControlScrim.opacity(0.60 * strength), location: 0),
-      .init(color: palette.videoControlScrim.opacity(0.54 * strength), location: 0.45),
-      .init(color: palette.videoControlScrim.opacity(0.54 * strength), location: 0.55),
-      .init(color: palette.videoControlScrim.opacity((hasBottomControls ? 0.64 : 0.50) * strength), location: 1),
-    ], startPoint: .top, endPoint: .bottom)
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
-  }
-}
-
-struct MobileMiniPlayerControlScrim: View {
-  let hasError: Bool
-  let reduceTransparency: Bool
-  @Environment(\.themePalette) private var palette
-
-  var body: some View {
-    let strength = reduceTransparency ? 1.25 : 1.0
+    let progress = min(1, max(0, collapseProgress))
+    let color = palette.videoControlScrim
+    let blend = { (expanded: CGFloat, mini: CGFloat) in expanded + (mini - expanded) * progress }
     GeometryReader { geometry in
+      let fade = min(1, max(0.5, 96 / max(1, geometry.size.height)))
       ZStack {
         LinearGradient(stops: [
-          .init(color: palette.videoControlScrim.opacity(0.66 * strength), location: 0),
-          .init(color: palette.videoControlScrim.opacity(0.60 * strength), location: 0.25),
-          .init(color: palette.videoControlScrim.opacity(0.40 * strength), location: 0.55),
-          .init(color: palette.videoControlScrim.opacity(0), location: 1),
+          .init(color: color.opacity(blend(0.60, 0.66) * strength), location: 0),
+          .init(color: color.opacity(blend(0.54, 0.60) * strength), location: blend(0.45, 0.25 * fade)),
+          .init(color: color.opacity(blend(0.54, 0.40) * strength), location: blend(0.55, 0.55 * fade)),
+          .init(color: color.opacity(blend(hasBottomControls ? 0.64 : 0.50, 0) * strength), location: blend(1, fade)),
         ], startPoint: .top, endPoint: .bottom)
-        .frame(height: min(geometry.size.height, max(96, geometry.size.height * 0.5)))
-        .frame(maxHeight: .infinity, alignment: .top)
         if hasError {
           LinearGradient(stops: [
             .init(color: palette.videoControlScrim.opacity(0.64 * strength), location: 0),
@@ -363,6 +345,7 @@ struct MobileMiniPlayerControlScrim: View {
           ], startPoint: .bottom, endPoint: .top)
           .frame(height: min(72, geometry.size.height))
           .frame(maxHeight: .infinity, alignment: .bottom)
+          .opacity(progress)
         }
       }
     }

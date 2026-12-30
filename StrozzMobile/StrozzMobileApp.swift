@@ -132,6 +132,8 @@ struct MobileRootView: View {
   @Environment(KickDiscoveryService.self) private var kick
   @Environment(MobileKickSignIn.self) private var kickSignIn
   @State private var preview = MobileHomePreview()
+  @State private var openingSource = MobileOpeningSource()
+  @State private var openingFrame: CGRect?
   @State private var tab = 0
   @State private var history: WatchHistoryService
   @State private var vodProgress: MobileVODProgressStore
@@ -162,12 +164,13 @@ struct MobileRootView: View {
     let isTablet = UIDevice.current.userInterfaceIdiom == .pad
     let showsSidebar = isTablet && horizontalSizeClass == .regular && sidebarVisibility != .detailOnly
     browsingContent(previewsEnabled: previewsEnabled, isTablet: isTablet, showsSidebar: showsSidebar)
+    .environment(\.mobileOpeningSource, openingSource)
     .environment(\.liveThumbnailRefreshEnabled, !playback.isExpanded)
     .allowsHitTesting(!playback.isExpanded)
     .accessibilityHidden(playback.isExpanded)
     .overlay {
       if let channel = playback.channel {
-        MobilePlayerView(channel: channel, session: playback)
+        MobilePlayerView(channel: channel, session: playback, openingFrame: openingFrame)
           .id(ObjectIdentifier(playback.model))
       }
     }
@@ -263,6 +266,8 @@ struct MobileRootView: View {
   }
 
   private func select(_ channel: FollowedChannel) {
+    openingFrame = openingSource.frame
+    openingSource.frame = nil
     preview.stop()
     guard channel.isLive else {
       if tab == 0 { homeProfile = channel } else { browseProfile = channel }

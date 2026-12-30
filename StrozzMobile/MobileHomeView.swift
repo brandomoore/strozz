@@ -546,9 +546,10 @@ struct MobileFollowedShortcuts: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8),
                                      count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 8) {
               ForEach(Array(visible.prefix(MobileFollowedShortcutCount.limit)), id: \.channelKey) { channel in
-                Button { onSelect(channel) } label: { MobileFollowedShortcut(channel: channel) }
-                  .buttonStyle(.plain)
-                  .accessibilityIdentifier("follow-shortcut-\(channel.channelKey)")
+                MobileStreamButton(channel: channel, channels: [], onSelect: onSelect) {
+                  MobileFollowedShortcut(channel: channel)
+                }
+                .accessibilityIdentifier("follow-shortcut-\(channel.channelKey)")
               }
               if visible.isEmpty && loading {
                 ForEach(LoadingSkeleton.channels.prefix(min(MobileFollowedShortcutCount.limit, max(0, skeletonCount)))) { channel in
@@ -568,6 +569,7 @@ struct MobileFollowedShortcuts: View {
 
 struct MobileFollowedShortcut: View {
   let channel: FollowedChannel
+  @Environment(\.mobileArtworkBounds) private var bounds
   @Environment(\.themePalette) private var palette
   @Environment(YouTubeConcurrentViewersService.self) private var viewers: YouTubeConcurrentViewersService?
 
@@ -596,6 +598,7 @@ struct MobileFollowedShortcut: View {
     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     .background(palette.cardOpaqueSurface, in: RoundedRectangle(cornerRadius: 12))
     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.cardOpaqueBorder, lineWidth: 0.5) }
+    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bounds?.frame = $0 }
     .observingCardViewers(for: channel)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
@@ -636,17 +639,18 @@ struct MobileFollowingContent: View {
           }
         }
         ForEach(channels, id: \.channelKey) { channel in
-          Button { onSelect(channel) } label: { MobileFollowingRow(channel: channel) }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("following-\(channel.channelKey)")
-            .accessibilityHint(channel.isLive ? "Watch live stream" : "Open channel profile")
-            .contextMenu {
-              Button("Channel profile") { (onProfile ?? onSelect)(channel) }
-              StreamCategoryLink(channel: channel, onWatch: onSelect)
-              if let entry = resumeEntries.first(where: { $0.login.lowercased() == channel.channelKey }), let onResume {
-                Button("Continue broadcast") { onResume(entry.selection) }
-              }
+          MobileStreamButton(channel: channel, channels: channels, onSelect: onSelect) {
+            MobileFollowingRow(channel: channel)
+          }
+          .accessibilityIdentifier("following-\(channel.channelKey)")
+          .accessibilityHint(channel.isLive ? "Watch live stream" : "Open channel profile")
+          .contextMenu {
+            Button("Channel profile") { (onProfile ?? onSelect)(channel) }
+            StreamCategoryLink(channel: channel, onWatch: onSelect)
+            if let entry = resumeEntries.first(where: { $0.login.lowercased() == channel.channelKey }), let onResume {
+              Button("Continue broadcast") { onResume(entry.selection) }
             }
+          }
         }
         if !isLoading && channels.isEmpty && errorMessage == nil {
           Text(filtered ? "No followed channels in this category." : "You are not following any channels yet.")

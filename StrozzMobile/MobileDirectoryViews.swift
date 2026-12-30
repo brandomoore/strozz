@@ -337,10 +337,9 @@ struct MobileChannelGrid: View {
         }
       }
       ForEach(channels, id: \.channelKey) { channel in
-        Button { onSelect(channel) } label: {
+        MobileStreamButton(channel: channel, channels: channels, onSelect: onSelect) {
           MobileChannelCard(channel: channel, preview: preview)
         }
-        .buttonStyle(.plain)
         .disabled(!channel.isLive)
         .contextMenu {
           NavigationLink("View channel") { MobileChannelProfileView(channel: channel, onLive: onSelect) }
@@ -397,18 +396,17 @@ struct MobileStreamArtwork: View {
   var preview: MobileHomePreview? = nil
   var isCompact = false
   @Environment(\.themePalette) private var palette
+  @Environment(\.mobileArtworkBounds) private var bounds
 
   var body: some View {
     Rectangle().fill(palette.cardOpaqueSurface)
     .aspectRatio(16 / 9, contentMode: .fit)
     .overlay {
-      LiveThumbnail(url: thumbnailURL, isLive: isLive) { image in
-        image.resizable().scaledToFill()
-      } placeholder: {
-        Icon(glyph: .broadcast, size: 28).foregroundStyle(.secondary)
-      }
+      MobileStreamThumbnail(url: thumbnailURL, isLive: isLive)
+        .id(thumbnailURL)
     }
     .clipShape(RoundedRectangle(cornerRadius: 12))
+    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bounds?.frame = $0 }
     .accessibilityIdentifier("artwork-\(channelKey)")
     .overlay {
       if let preview, preview.channel == channelKey, preview.player.currentItem != nil {

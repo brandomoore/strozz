@@ -376,6 +376,32 @@ final class MobilePictureInPictureTests: XCTestCase {
     session.didStopPictureInPicture()
   }
 
+  func testOpeningSurfaceMovesFromCardToExpandedPosition() async throws {
+    let session = makeSession()
+    let channel = channel("fixture")
+    session.select(channel)
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = try XCTUnwrap(scene.keyWindow)
+    let previous = window.rootViewController
+    let card = CGRect(x: 16, y: window.bounds.height * 0.7, width: 160, height: 90)
+    window.rootViewController = UIHostingController(rootView:
+      MobilePlayerView(channel: channel, session: session, openingFrame: card)
+        .environment(TwitchAuthSession()))
+    defer { session.close(); window.rootViewController = previous }
+    let surface = session.videoController
+    var frames: [CGRect] = []
+    for _ in 0..<40 {
+      try await Task.sleep(for: .milliseconds(16))
+      if let frame = surface.presentedFrame { frames.append(frame) }
+    }
+    let end = try XCTUnwrap(frames.last)
+    XCTAssertGreaterThan(end.width, 320)
+    let moved = frames.contains {
+      $0.width > card.width + 1 && $0.width < end.width - 1 && $0.midY > end.midY + 1 && $0.midY < card.midY
+    }
+    XCTAssertEqual(moved, !UIAccessibility.isReduceMotionEnabled)
+  }
+
   func testGlidingSurfaceReportsItsDisplayedPositionForTheNextGesture() async throws {
     let session = makeSession()
     let channel = channel("fixture")

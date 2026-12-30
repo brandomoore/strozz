@@ -168,6 +168,21 @@ final class MobileSidebarTests: XCTestCase {
     capture(app, name: "iphone-navigation-unchanged")
   }
 
+  func testScrolledHomeCardOpensIntoFullWidthPlayer() throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone navigation") }
+    let app = launch()
+    defer { app.terminate() }
+    XCTAssertTrue(app.buttons["stream-navigation0"].waitForExistence(timeout: 10))
+    app.swipeUp()
+    let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'stream-'"))
+      .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY > app.frame.midY }
+    try XCTUnwrap(card).tap()
+    let video = app.descendants(matching: .any).matching(identifier: "mobile-video-surface").firstMatch
+    XCTAssertTrue(video.waitForExistence(timeout: 5))
+    XCTAssertEqual(video.frame.width, app.frame.width, accuracy: 2)
+    XCTAssertLessThan(video.frame.midY, app.frame.midY)
+  }
+
   func testRealTabletBrowseAndAccountKeepIndependentNavigationStacks() throws {
     guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad real browsing navigation") }
     let app = XCUIApplication()

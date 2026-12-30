@@ -176,6 +176,7 @@ struct MobilePlayerView: View {
   @State private var rotationError: String?
   @State private var streamDetailsVisible = true
   @State private var collapseProgress: CGFloat = 0
+  @State private var openingFrame: CGRect?
   @State private var miniPlayerPlacement = MobileMiniPlayerLayout.Placement()
   @GestureState private var miniPlayerManipulation = MobileMiniPlayerLayout.Manipulation()
   @GestureState private var chatWidthDrag = MobileChatWidthDrag()
@@ -184,9 +185,10 @@ struct MobilePlayerView: View {
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  init(channel: FollowedChannel, session: MobilePlaybackSession) {
+  init(channel: FollowedChannel, session: MobilePlaybackSession, openingFrame: CGRect? = nil) {
     self.channel = channel
     self.session = session
+    _openingFrame = State(initialValue: openingFrame)
     // An outgoing SwiftUI subtree can outlive a channel switch. It must not
     // borrow the new stream's controller and detach it during its own teardown.
     model = session.model
@@ -226,11 +228,15 @@ struct MobilePlayerView: View {
         in: geometry.size, isPhone: isPhone,
         elastic: miniPlayerManipulation.startFrame != nil && !reduceMotion)
       let progress = session.isExpanded ? collapseProgress : 1
-      let videoFrame = MobileMiniPlayerLayout.interpolate(from: expanded, to: compact, progress: progress)
+      let origin = geometry.frame(in: .global).origin
+      let start = reduceMotion ? nil : openingFrame?.offsetBy(dx: -origin.x, dy: -origin.y)
+      let videoFrame = start ?? MobileMiniPlayerLayout.interpolate(from: expanded, to: compact, progress: progress)
+      let chromeOpacity = start == nil ? 1 - progress : 0
+      let radius = start == nil ? progress * 14 : 12
       ZStack(alignment: .topLeading) {
         palette.playerBackdrop
           .ignoresSafeArea()
-          .opacity(1 - progress)
+          .opacity(chromeOpacity)
           .allowsHitTesting(session.isExpanded)
         VStack(spacing: 0) {
           if model.mode != .video {
@@ -255,7 +261,7 @@ struct MobilePlayerView: View {
         .clipped()
         .offset(x: chatIsSide ? leftWidth + progress * sideChatWidth : 0,
           y: chatIsSide ? 0 : expanded.maxY + progress * 80)
-        .opacity(layout == .videoOnly ? 0 : 1 - progress)
+        .opacity(layout == .videoOnly ? 0 : chromeOpacity)
         .allowsHitTesting(chatIsVisible)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mobile-player-chat-region")
@@ -266,6 +272,7 @@ struct MobilePlayerView: View {
           model: model, channel: channel, hideChat: chatHidden,
           isFullscreen: isPhone ? phoneLandscape : layout == .videoOnly,
           isMinimized: !session.isExpanded,
+          collapseProgress: progress,
           isManipulating: miniPlayerManipulation.startFrame != nil || chatWidthDrag.initialWidth != nil,
           videoController: videoController,
           onCollapse: session.collapse, onClose: session.close, onExpand: session.expand,
@@ -287,9 +294,16 @@ struct MobilePlayerView: View {
           showsChatToggle: canToggleChat, showsLandscapeDetails: layout == .sideBySide,
           onVideoTap: { windowScene?.keyWindow?.endEditing(true) })
           .frame(width: videoFrame.width, height: videoFrame.height)
-          .clipShape(RoundedRectangle(cornerRadius: progress * 14))
           .overlay {
-            RoundedRectangle(cornerRadius: progress * 14)
+            if start != nil, let image = MobileThumbnailCache.shared.image(for: channel.thumbnailURL) {
+              Image(uiImage: image).resizable().scaledToFill()
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .transition(.opacity)
+            }
+          }
+          .clipShape(RoundedRectangle(cornerRadius: radius))
+          .overlay {
+            RoundedRectangle(cornerRadius: radius)
               .strokeBorder(palette.chromeOnOpaque.opacity(
                 progress * (miniPlayerManipulation.startFrame == nil ? 0.2 : 0.32)), lineWidth: 1)
               .allowsHitTesting(false)
@@ -334,6 +348,10 @@ struct MobilePlayerView: View {
         }
       }
       .statusBarHidden(session.isExpanded && layout == .videoOnly)
+      .onAppear {
+        guard openingFrame != nil else { return }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) { openingFrame = nil }
+      }
       .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: streamDetailsVisible)
       .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.9), value: session.isExpanded)
       .onChange(of: session.isExpanded) { _, _ in collapseProgress = 0 }
@@ -459,6 +477,7 @@ struct MobileVideoView: View {
   @Binding var hideChat: Bool
   let isFullscreen: Bool
   let isMinimized: Bool
+  let collapseProgress: CGFloat
   let isManipulating: Bool
   let videoController: MobileVideoController
   let onCollapse: () -> Void
@@ -549,8 +568,12 @@ struct MobileVideoView: View {
         if isMinimized {
           ProgressView().accessibilityLabel("Loading stream").allowsHitTesting(false)
         } else {
-          StreamLoadingView(posterURL: channel.thumbnailURL, avatarURL: channel.profileImageURL,
-            title: channel.displayName)
+          let poster = MobileThumbnailCache.shared.image(for: channel.thumbnailURL)
+          StreamLoadingView(posterURL: channel.thumbnailURL,
+            avatarURL: channel.profileImageURL, title: channel.displayName, drawsBackdrop: poster == nil)
+            .background {
+              if let poster { Image(uiImage: poster).resizable().scaledToFit() }
+            }
             .accessibilityIdentifier("mobile-video-loading")
         }
       }
@@ -558,6 +581,16 @@ struct MobileVideoView: View {
         MobileStatusView(message: error, playerControls: true) { model.retry() }
           .background(palette.chromeOpaqueSurface)
       }
+    }
+    // The controls swap layouts mid-flight. Keep their shading on the moving
+    // viewport instead, independent of either control group's intrinsic size.
+    .overlay {
+      MobilePlayerControlScrim(hasBottomControls: model.presentationState == .ready,
+        reduceTransparency: reduceTransparency, collapseProgress: collapseProgress,
+        hasError: model.errorMessage != nil)
+        .opacity(showsControls ? 1 : 0)
+    }
+    .overlay {
       if isMinimized && showsControls {
         MobilePlayerGlassContainer {
           VStack {
@@ -589,10 +622,6 @@ struct MobileVideoView: View {
         }
         .padding(6)
         .buttonStyle(.plain)
-        .background {
-          MobileMiniPlayerControlScrim(hasError: model.errorMessage != nil,
-                                       reduceTransparency: reduceTransparency)
-        }
       } else if !isMinimized && showsControls {
         MobilePlayerControls(
           model: model, viewerCount: model.creatorSession.sources == nil ? channel.viewerCount : nil,

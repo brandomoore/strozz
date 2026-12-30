@@ -6,6 +6,27 @@ import XCTest
 final class MobileHomePreviewTests: XCTestCase {
   private let viewport = CGRect(x: 0, y: 0, width: 400, height: 800)
 
+  func testPrefetchAndScrollingShareDecodedImageUntilPlaybackReturn() async throws {
+    let url = try XCTUnwrap(URL(string: "https://web.kick.com/api/v1/channels/123/thumbnail.jpeg"))
+    var requests: [URLRequest] = []
+    let cache = MobileThumbnailCache { request in
+      requests.append(request)
+      return UIImage()
+    }
+    let revision = UUID()
+    cache.prefetch(url, revision: revision)
+    cache.prefetch(url, revision: revision)
+    let first = await cache.fetch(url, revision: revision)
+    XCTAssertNotNil(first)
+    XCTAssertTrue(cache.image(for: url) === first)
+    let back = await cache.fetch(url, revision: revision)
+    XCTAssertTrue(back === first)
+    XCTAssertEqual(requests.map(\.url), [url])
+    let refreshed = await cache.fetch(url, revision: UUID())
+    XCTAssertFalse(refreshed === first)
+    XCTAssertEqual(requests.count, 2)
+  }
+
   func testNearestMostlyVisibleCardWinsAndOffscreenCardsCannotPlay() {
     let frames = [
       "first": CGRect(x: 0, y: 30, width: 400, height: 225),
