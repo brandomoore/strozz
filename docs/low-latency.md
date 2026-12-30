@@ -711,6 +711,13 @@ identify the responsible lock or OS scheduler; nested indexing/publication
 measurements overlap and must not be added together. Failed work is marked
 `completed=false`; unavailable CPU clocks carry error codes, not zero CPU.
 
+Controlled Auto retries an incremental CMAF prefetch once after one second
+without data. The replay has a two-second idle timeout and must match every
+byte already consumed before feeding new bytes to the same remuxer. The
+comparison prefix is limited to 4 MiB per active request. Larger partial
+segments, mismatches and failed retries use normal native recovery. Completed
+segments and TS keep their existing timeouts.
+
 Transfer summaries include maximum body-callback gaps, gaps excluding consumer
 backpressure, terminal unpaused body age, and delegate admission wait. A long
 `max_unpaused_body_gap_seconds` still includes URLSession/delegate scheduling,

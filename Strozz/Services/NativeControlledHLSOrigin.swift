@@ -853,7 +853,6 @@ actor NativeControlledHLSOrigin {
           readers[variant.id] = reader
           var request = URLRequest(url: entry.url)
           headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-          var total = 0
           var bodyComplete = false
           var timing = NativeHLSChunkReader.DeliveryTiming(startedAt: ProcessInfo.processInfo.systemUptime)
           let emitTrace = trace
@@ -867,22 +866,20 @@ actor NativeControlledHLSOrigin {
                   "ingress_chunks": timing.chunks, "ingress_bytes": timing.bytes]))
             }
           }
-          for try await chunk in reader.stream(request, observeTransfer: { [variant] detail in
-            emitTrace?(.init(event: detail.event,
-              attributes: detail.attributes.merging(["pipeline": "controlled_cmaf"]) { _, new in new },
-              metrics: detail.metrics,
-              counters: detail.counters.merging(["rendition": variant.id, "sequence": sequence]) { _, new in new }))
-          }) {
+          try await reader.readSegment(request, incrementalCMAF: format != nil && entry.duration == nil,
+            observeTransfer: { [variant] detail in
+              emitTrace?(.init(event: detail.event,
+                attributes: detail.attributes.merging(["pipeline": "controlled_cmaf"]) { _, new in new },
+                metrics: detail.metrics,
+                counters: detail.counters.merging(["rendition": variant.id, "sequence": sequence]) { _, new in new }))
+            }) { bytes, receivedAt in
             let consumedAt = ProcessInfo.processInfo.systemUptime
             defer {
-              timing.observe(bytes: chunk.data.count, receivedAt: chunk.receivedAtUptime,
+              timing.observe(bytes: bytes.count, receivedAt: receivedAt,
                 consumedAt: consumedAt, finishedAt: ProcessInfo.processInfo.systemUptime)
-              reader.consumedChunk(chunk)
             }
             try checkRunning()
-            total += chunk.data.count
-            guard total < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
-            try consume(chunk.data, remuxer: &remuxer, sequence: sequence)
+            try consume(bytes, remuxer: &remuxer, sequence: sequence)
           }
           bodyComplete = true
         }

@@ -208,6 +208,46 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
     super.init()
   }
 
+  func readSegment(_ request: URLRequest, incrementalCMAF: Bool,
+                   isolation: isolated (any Actor)? = #isolation,
+                   observeTransfer: (@Sendable (NativeHLSPlaybackDiagnostic) -> Void)? = nil,
+                   consume: (Data, Double) throws -> Void) async throws {
+    var request = request
+    // This is an idle timeout, not a deadline for the paced two-second response.
+    if incrementalCMAF { request.timeoutInterval = 1 }
+    var prefix = Data()
+    var total = 0
+    do {
+      for try await chunk in stream(request, observeTransfer: observeTransfer) {
+        defer { consumedChunk(chunk) }
+        total += chunk.data.count
+        guard total < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
+        if incrementalCMAF, total <= 4 * 1024 * 1024 { prefix.append(chunk.data) }
+        try consume(chunk.data, chunk.receivedAtUptime)
+      }
+    } catch let error as URLError where incrementalCMAF && error.code == .timedOut && prefix.count == total {
+      try Task.checkCancellation()
+      // Parts may already be playing. Replay once, passing only a verified continuation
+      // into the existing remuxer, even if the CDN changes chunk boundaries.
+      request.timeoutInterval = 2
+      var matched = 0
+      for try await chunk in stream(request, observeTransfer: observeTransfer) {
+        defer { consumedChunk(chunk) }
+        let overlap = min(prefix.count - matched, chunk.data.count)
+        guard chunk.data.prefix(overlap).elementsEqual(prefix[matched..<(matched + overlap)]) else {
+          throw NativeHLSError.transition
+        }
+        matched += overlap
+        guard overlap < chunk.data.count else { continue }
+        total += chunk.data.count - overlap
+        guard total < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
+        try consume(Data(chunk.data.dropFirst(overlap)), chunk.receivedAtUptime)
+      }
+      guard matched == prefix.count else { throw NativeHLSError.invalidMedia }
+    }
+    try Task.checkCancellation()
+  }
+
   func stream(_ request: URLRequest,
               observeMetrics: (@Sendable ([String: String]) -> Void)? = nil,
               observeTransfer: (@Sendable (NativeHLSPlaybackDiagnostic) -> Void)? = nil

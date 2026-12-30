@@ -336,6 +336,39 @@ final class NativeHLSChunkReaderTests: XCTestCase {
     XCTAssertEqual(server.connectionCount, 1)
   }
 
+  func testStalledPrefetchResumesWithoutReplayingPublishedBytes() async throws {
+    let server = try ChunkReaderServer()
+    let base = try await server.start()
+    let reader = NativeHLSChunkReader()
+    defer { reader.stop(); server.stop() }
+    var received = Data()
+    let start = ProcessInfo.processInfo.systemUptime
+    try await reader.readSegment(URLRequest(url: base.appendingPathComponent("resume")),
+      incrementalCMAF: true) { bytes, _ in received.append(bytes) }
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1.6)
+    XCTAssertEqual(received, Data([1, 2, 3, 4]))
+    XCTAssertEqual(server.requestCount, 2)
+  }
+
+  func testStalledPrefetchRejectsChangedPrefixAndDoesNotRetryTwice() async throws {
+    for path in ["changed", "hold"] {
+      let server = try ChunkReaderServer()
+      let base = try await server.start()
+      let reader = NativeHLSChunkReader()
+      defer { reader.stop(); server.stop() }
+      var received = Data()
+      do {
+        try await reader.readSegment(URLRequest(url: base.appendingPathComponent(path)),
+          incrementalCMAF: true) { bytes, _ in received.append(bytes) }
+        XCTFail("Expected a failed replay")
+      } catch NativeHLSError.transition where path == "changed" {
+      } catch let error as URLError where path == "hold" && error.code == .timedOut {
+      }
+      XCTAssertEqual(received, path == "hold" ? Data([1, 2, 3, 4]) : Data([1, 2]))
+      XCTAssertEqual(server.requestCount, 2)
+    }
+  }
+
   func testSequentialSegmentsReuseTheSameConnection() async throws {
     let server = try ChunkReaderServer()
     let base = try await server.start()
@@ -541,8 +574,11 @@ private final class ChunkReaderServer: @unchecked Sendable {
       self.requests += 1
       let path = text.split(separator: " ").dropFirst().first ?? ""
       let failed = path == "/failure"
-      let held = path == "/hold"
-      let body = path == "/large" ? Self.largeBody : Data([1, 2, 3, 4])
+      let partial = (path == "/resume" || path == "/changed") && self.requests == 1
+      let held = path == "/hold" || partial
+      var body = path == "/large" ? Self.largeBody : Data([1, 2, 3, 4])
+      if partial { body = Data([1, 2]) }
+      else if path == "/changed" { body = Data([1, 9, 3, 4]) }
       let status = failed ? "503 Service Unavailable" : "200 OK"
       var response = Data(("HTTP/1.1 \(status)\r\nContent-Length: \(held ? 1024 : body.count)\r\n"
         + "Content-Type: video/mp2t\r\nConnection: keep-alive\r\n\r\n").utf8)
