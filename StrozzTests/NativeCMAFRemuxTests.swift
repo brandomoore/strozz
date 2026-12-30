@@ -398,6 +398,35 @@ final class NativeCMAFRemuxTests: XCTestCase {
     return result
   }
 
+  func testPassthroughRotatesCompatibleMapsWithoutBreakingContinuousPlayback() throws {
+    let base = URL(string: "https://fixture.test/")!
+    let date = Date(timeIntervalSince1970: 1_000)
+    let movie = try initialization()
+    let previous = NativeHLSOrigin.Segment(sequence: 4870, url: base.appendingPathComponent("4870.mp4"),
+      date: date, initialization: base.appendingPathComponent("init.mp4"), discontinuity: 0,
+      tags: [], complete: true, declaredDuration: 2)
+    func boundary(_ bytes: Data, offset: Double = 2, period: Int = 0,
+                  sequence: Int = 4871) -> NativeHLSOrigin.PeriodBoundary? {
+      let start = date.addingTimeInterval(offset)
+      let entry = NativeCMAF.Entry(sequence: sequence, url: base.appendingPathComponent("4871.mp4"),
+        duration: 2, date: start, initialization: base.appendingPathComponent("rotated.mp4"),
+        discontinuity: period, tags: [])
+      return NativeHLSOrigin.periodBoundary(previous: previous, entry: entry, date: start, period: period,
+        previousMap: movie, currentMap: bytes)
+    }
+    XCTAssertNil(boundary(movie))
+    XCTAssertNil(boundary(movie + box("free", Data([1, 2]))))
+    XCTAssertEqual(boundary(movie, period: 1), .upstream)
+    XCTAssertEqual(boundary(movie, offset: 2.5), .programDateGap)
+    XCTAssertEqual(boundary(movie, sequence: 4872), .initializationChange)
+    XCTAssertEqual(boundary(try initialization(channels: 1)), .initializationChange)
+    XCTAssertEqual(boundary(try initialization(scale: 90_000)), .initializationChange)
+    var changedDefault = movie
+    let trex = try XCTUnwrap(movie.range(of: Data("trex".utf8)))
+    changedDefault[trex.upperBound + 15] ^= 1
+    XCTAssertEqual(boundary(changedDefault), .initializationChange)
+  }
+
   func testReadsIncomingMicrosecondMovieWithAudioOneVideoTwoAndAACDescription() throws {
     let format = try NativeCMAFRemuxer.Format(initialization())
     XCTAssertEqual(format.video.id, 2)

@@ -140,6 +140,7 @@ actor NativeHLSOrigin {
     var initialization: URL?
     var initializationRange: Int? = nil
     var discontinuity: Int
+    var periodReason: PeriodBoundary?
     let tags: [String]
     var parts: [Part] = []
     var complete = false
@@ -973,6 +974,7 @@ actor NativeHLSOrigin {
         next = nil
       }
       var map: URL?
+      var mapData: Data?
       var disc: Int?
       var track: NativeCMAF.Track?
       var endClock: Double?
@@ -1023,16 +1025,21 @@ actor NativeHLSOrigin {
           }
           try await Task.sleep(for: .milliseconds(120)); continue
         }
-        let newPeriod = disc == nil || disc != entry.discontinuity || map != entry.initialization
-        if newPeriod {
-          map = entry.initialization
-          disc = entry.discontinuity
-          track = nil
-          endClock = nil
+        let previous = sources[index]?.segments.last
+        let previousMapData = mapData
+        if disc != entry.discontinuity || map != entry.initialization {
           if let initialization = entry.initialization {
             operation = "initialization"
-            track = try NativeCMAF.videoTrack(await data(initialization))
+            let bytes = try await data(initialization)
+            track = try NativeCMAF.videoTrack(bytes)
+            mapData = bytes
+          } else {
+            track = nil
+            mapData = nil
           }
+          if disc != entry.discontinuity || previous?.initialization != map { endClock = nil }
+          map = entry.initialization
+          disc = entry.discontinuity
           sources[index]?.initialization = map
           sources[index]?.target = manifest.targetDuration
           sources[index]?.localMedia = true
@@ -1045,23 +1052,22 @@ actor NativeHLSOrigin {
           }
         }
         sources[index]?.nextURL = manifest.entries.first(where: { $0.sequence == expected + 1 })?.url
-        let previous = sources[index]?.segments.last
         let date = entry.date ?? previous.map { $0.date.addingTimeInterval($0.duration) }
         guard let date else { throw NativeHLSError.invalidMedia }
         var period = entry.discontinuity + (sources[index]?.inferredDiscontinuities ?? 0)
-        if let previous, period == previous.discontinuity,
-          (previous.initializationRange == nil && previous.initialization != entry.initialization)
-            || abs(date.timeIntervalSince(previous.date.addingTimeInterval(previous.duration))) > 0.2 {
+        let boundary = Self.periodBoundary(previous: previous, entry: entry, date: date, period: period,
+          previousMap: endClock == nil ? nil : previousMapData, currentMap: mapData)
+        if boundary?.inferred == true {
           sources[index]?.inferredDiscontinuities += 1
           period += 1
-          endClock = nil
         }
+        if boundary != nil { endClock = nil }
         let predecessor = previous.flatMap {
           $0.sequence + 1 == entry.sequence && $0.discontinuity == period && $0.complete
             ? $0.transportContinuation : nil
         }
         sources[index]?.segments.append(Segment(sequence: entry.sequence, url: entry.url, date: date,
-          initialization: entry.initialization, discontinuity: period, tags: entry.tags,
+          initialization: entry.initialization, discontinuity: period, periodReason: boundary, tags: entry.tags,
           hasTransportPredecessor: predecessor != nil))
         let emitTrace = trace
         let transfer: @Sendable (NativeHLSPlaybackDiagnostic) -> Void = { detail in
@@ -1188,6 +1194,7 @@ actor NativeHLSOrigin {
                 source.segments[last].parts.isEmpty, frame.independent else { throw NativeHLSError.transition }
               source.inferredDiscontinuities += 1
               source.segments[last].discontinuity += 1
+              source.segments[last].periodReason = .decodeClockGap
               sources[index] = source
             }
             endClock = frame.start + frame.duration
@@ -1320,6 +1327,31 @@ actor NativeHLSOrigin {
     completed = true
   }
 
+  enum PeriodBoundary: String, Sendable {
+    case upstream
+    case decodeClockGap = "decode_clock_gap"
+    case programDateGap = "program_date_gap"
+    case initializationChange = "initialization_change"
+
+    var inferred: Bool { self != .upstream }
+  }
+
+  static func periodBoundary(previous: Segment?, entry: NativeCMAF.Entry, date: Date, period: Int,
+                             previousMap: Data?, currentMap: Data?) -> PeriodBoundary? {
+    guard let previous else { return nil }
+    guard period == previous.discontinuity else { return .upstream }
+    if abs(date.timeIntervalSince(previous.date.addingTimeInterval(previous.duration))) > 0.2 {
+      return .programDateGap
+    }
+    guard previous.initializationRange == nil, previous.initialization != entry.initialization else { return nil }
+    // A rotated URL alone is not a splice. Keep the decode clock so the first
+    // fragment must still pass the same continuity check as any other segment.
+    guard previous.sequence + 1 == entry.sequence, let previousMap, let currentMap,
+      NativeCMAFRemuxer.Format.canContinuePassthrough(from: previousMap, to: currentMap)
+    else { return .initializationChange }
+    return nil
+  }
+
   private func traceMedia(_ event: NativeHLSPlaybackDiagnostic.Event, index: Int,
                           segment: Segment, part number: Int, reason: String, previous: Int? = nil) {
     guard let trace, let source = sources[index], segment.parts.indices.contains(number) else { return }
@@ -1327,6 +1359,7 @@ actor NativeHLSOrigin {
     var attributes = ["reason": reason, "format": segment.initialization == nil
       || segment.initializationRange != nil ? "ts" : "cmaf"]
     attributes["codecs"] = source.codecs
+    attributes["period_reason"] = segment.periodReason?.rawValue
     attributes["resolution"] = source.resolution
     var metrics = part.timeline
     metrics["program_date_seconds"] = segment.date.timeIntervalSince1970

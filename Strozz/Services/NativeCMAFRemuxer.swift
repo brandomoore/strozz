@@ -77,6 +77,19 @@ struct NativeCMAFRemuxer {
     let audioDescription: Data
     let videoCodec: String
 
+    func isCompatible(with previous: Self) -> Bool {
+      configuration == previous.configuration && video.id == previous.video.id
+        && audio.id == previous.audio.id && videoCodec == previous.videoCodec
+        && videoDescription == previous.videoDescription && audioDescription == previous.audioDescription
+    }
+
+    static func canContinuePassthrough(from previous: Data, to current: Data) -> Bool {
+      if previous == current { return true }
+      // Unlike Auto, passthrough leaves fragments dependent on the movie's trex defaults.
+      guard let old = try? Self(previous), let new = try? Self(current) else { return false }
+      return new.isCompatible(with: old) && old.video == new.video && old.audio == new.audio
+    }
+
     init(_ initialization: Data) throws {
       self.initialization = initialization
       video = try NativeCMAF.track(initialization, handler: "vide")

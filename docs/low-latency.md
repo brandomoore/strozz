@@ -291,7 +291,11 @@ iOS SDK. Provider availability and stream formats can change.
 - **Respect format and part contracts.** Source-CMAF requires muxed AVC/AAC-LC,
   compatible track IDs/timebases and audio configuration within a period, and no
   edit lists. Unsupported media fails explicitly, not by silently hiding a
-  quality. Compatible initialization-URL rotations are not new periods.
+  quality. Compatible initialization-URL rotations are not new periods. Fixed
+  quality also checks fragment defaults and carries the decode clock across a
+  compatible rotation. Explicit upstream discontinuities still take precedence.
+  On passthrough, `period_reason` on the first segment of a new period distinguishes
+  `upstream`, `initialization_change`, `program_date_gap` and `decode_clock_gap`.
   CMAF `skip` boxes designate unused space, just like `free` boxes; accept them
   before, between and after complete `moof`/`mdat` pairs without changing media
   or clocks. Keep size/truncation checks; `skip` between `moof` and `mdat` remains

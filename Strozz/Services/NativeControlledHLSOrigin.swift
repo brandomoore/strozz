@@ -1021,10 +1021,7 @@ actor NativeControlledHLSOrigin {
     guard entry.initialization != movie.maps[variant] else { return movie.cmaf[variant] }
     guard let map = entry.initialization, let previous = movie.cmaf[variant] else { throw NativeHLSError.transition }
     let updated = try NativeCMAFRemuxer.Format(await data(map))
-    guard updated.configuration == previous.configuration, updated.video.id == previous.video.id,
-      updated.audio.id == previous.audio.id, updated.videoCodec == previous.videoCodec,
-      updated.videoDescription == previous.videoDescription,
-      updated.audioDescription == previous.audioDescription else { throw NativeHLSError.transition }
+    guard updated.isCompatible(with: previous) else { throw NativeHLSError.transition }
     return updated
   }
 

@@ -167,7 +167,7 @@ enum NativeCMAF {
     return found[0].payload
   }
 
-  struct Track: Sendable {
+  struct Track: Sendable, Equatable {
     let id: UInt64
     let scale: UInt64
     let duration: UInt64
