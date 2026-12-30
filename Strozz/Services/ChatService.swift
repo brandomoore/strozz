@@ -140,6 +140,9 @@ final class ChatService {
   /// and the exponential-backoff counter.
   let connection = WebSocketConnection()
   private var receiveTask: Task<Void, Never>?
+  @ObservationIgnored var twitchHistoryTask: Task<Void, Never>?
+  @ObservationIgnored var twitchHistoryIDs: Set<String> = []
+  @ObservationIgnored var kickHistoryTask: Task<Void, Never>?
   @ObservationIgnored var sessionID = UUID()
   @ObservationIgnored var ircTransportID = UUID()
   @ObservationIgnored var ircHealth: ChatConnectionHealth?
@@ -311,6 +314,10 @@ final class ChatService {
     let target = channelOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
     guard enabled != kickMergeEnabled || target != kickChannelOrURL
       || (enabled && kickReceiveTask == nil) else { return }
+    if target != kickChannelOrURL || !enabled {
+      kickHistoryTask?.cancel()
+      kickHistoryTask = nil
+    }
     kickMergeEnabled = enabled
     kickChannelOrURL = target
     restartKickLoopIfNeeded()
@@ -387,6 +394,7 @@ final class ChatService {
     ChatService.installMemoryPressureObserverIfNeeded()
 
     openIRCConnection()
+    twitchHistoryTask = loadJoinHistory(.twitch(normalized))
     installLifecycleObservers()
 
     startEmoteCatalogLoading(for: normalized)
@@ -412,6 +420,11 @@ final class ChatService {
   /// Tear down the connection and clear the buffer.
   func disconnect() {
     sessionID = UUID()
+    twitchHistoryTask?.cancel()
+    twitchHistoryTask = nil
+    twitchHistoryIDs.removeAll()
+    kickHistoryTask?.cancel()
+    kickHistoryTask = nil
     communityGiftBatches.removeAll()
     communityGiftBatchOrder.removeAll()
     emoteCatalogTask?.cancel()

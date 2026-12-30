@@ -56,6 +56,9 @@ extension ChatService {
             continue
           }
 
+          if kickHistoryTask == nil, let room = Self.warmedKickRoom(slug: slug) {
+            kickHistoryTask = loadJoinHistory(room)
+          }
           let resolved = try await Self.fetchKickChannelInfo(slug: slug)
           guard !Task.isCancelled else { return }
           guard let info = resolved else {
@@ -65,6 +68,9 @@ extension ChatService {
           }
 
           kickChatroomID = info.chatroomID
+          if let id = info.channelID, kickHistoryTask == nil {
+            kickHistoryTask = loadJoinHistory(.kick(id))
+          }
           kickResolvedSlug = info.slug
           kickResolvedIsLive = info.isLive
           kickViewerCount = info.isLive ? info.viewerCount : nil
@@ -141,7 +147,7 @@ extension ChatService {
     case let event where event.contains("ChatMessageEvent"):
       // Pusher nests the event payload as a JSON-encoded string in `data`.
       guard let payload = envelope["data"] as? String,
-        let entry = parseKickMessage(payload)
+        let entry = Self.parseKickMessage(payload)
       else {
         return
       }
@@ -178,6 +184,7 @@ extension ChatService {
 
   struct KickChannelInfo {
     let chatroomID: Int
+    var channelID: Int? = nil
     let slug: String
     let username: String
     let isLive: Bool
@@ -195,7 +202,7 @@ extension ChatService {
     catch KickPlaybackService.Failure.notFound { return nil }
     guard let id = channel.chatroomID else { throw KickScrapeError.invalidResponse }
     return KickChannelInfo(
-      chatroomID: id, slug: channel.slug, username: channel.displayName, isLive: channel.isLive,
+      chatroomID: id, channelID: channel.channelID, slug: channel.slug, username: channel.displayName, isLive: channel.isLive,
       viewerCount: channel.viewerCount)
   }
 
@@ -250,7 +257,7 @@ extension ChatService {
     return slugs
   }
 
-  private func filterAndRememberKickMessages(_ entries: [KickEntry]) -> [ChatMessage] {
+  func filterAndRememberKickMessages(_ entries: [KickEntry]) -> [ChatMessage] {
     guard !entries.isEmpty else { return [] }
 
     var out: [ChatMessage] = []
@@ -274,7 +281,7 @@ extension ChatService {
     return out
   }
 
-  private struct KickEntry {
+  struct KickEntry: Sendable {
     let id: String
     let message: ChatMessage
   }
@@ -293,10 +300,27 @@ extension ChatService {
     }
   }
 
-  private func parseKickMessage(_ payload: String) -> KickEntry? {
+  nonisolated private static func parseKickMessage(_ payload: String) -> KickEntry? {
     guard let data = payload.data(using: .utf8),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let id = root["id"] as? String,
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    return parseKickMessage(root)
+  }
+
+  nonisolated static func kickHistory(_ data: Data, channelID: Int, before: Date) async throws -> [KickEntry] {
+    guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let payload = root["data"] as? [String: Any],
+      let rows = payload["messages"] as? [[String: Any]] else { throw KickScrapeError.invalidResponse }
+    let entries = rows.prefix(50).compactMap { row -> KickEntry? in
+      guard row["chat_id"] as? Int == channelID, row["deleted_at"] as? String == nil,
+        let entry = parseKickMessage(row, history: true), entry.message.timestamp <= before,
+        before.timeIntervalSince(entry.message.timestamp) <= 3600 else { return nil }
+      return entry
+    }
+    return Array(entries.prefix(joinHistoryLimit).reversed())
+  }
+
+  nonisolated private static func parseKickMessage(_ root: [String: Any], history: Bool = false) -> KickEntry? {
+    guard let id = root["id"] as? String,
       let rawContent = root["content"] as? String,
       let sender = root["sender"] as? [String: Any],
       let username = sender["username"] as? String,
@@ -313,10 +337,11 @@ extension ChatService {
 
     let timestamp: Date
     if let created = root["created_at"] as? String,
-      let date = Self.kickDateFormatter.date(from: created)
+      let date = (try? Date(created, strategy: .iso8601)) ?? (try? Date(created, strategy: .iso8601.time(includingFractionalSeconds: true)))
     {
       timestamp = date
     } else {
+      guard !history else { return nil }
       timestamp = Date()
     }
 
@@ -333,7 +358,7 @@ extension ChatService {
   /// Replace Kick's inline `[emote:<id>:<name>]` tokens with the bare `<name>`
   /// so the shared tokenizer can render them, collecting the name→CDN URL map
   /// the renderer uses (`https://files.kick.com/emotes/<id>/fullsize`).
-  private static func parseKickEmotes(in content: String) -> (text: String, emotes: [String: URL]) {
+  nonisolated private static func parseKickEmotes(in content: String) -> (text: String, emotes: [String: URL]) {
     guard content.contains("[emote:") else { return (content, [:]) }
 
     let ns = content as NSString
@@ -368,14 +393,8 @@ extension ChatService {
     return (result, emotes)
   }
 
-  private static let kickEmoteRegex = try! NSRegularExpression(
+  nonisolated private static let kickEmoteRegex = try! NSRegularExpression(
     pattern: "\\[emote:(\\d+):([^\\]]+)\\]")
-
-  private static let kickDateFormatter: ISO8601DateFormatter = {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter
-  }()
 
   private static func extractKickSlug(from input: String) -> String? {
     var trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)

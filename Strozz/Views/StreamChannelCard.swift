@@ -407,10 +407,16 @@ struct StreamChannelCard: View {
   }
 
   private func resolvePreviewURL(cachedURL: URL?, login: String) async throws -> URL {
+    if channel.platform == .twitch { ChatService.warmHistory(.twitch(login.lowercased())) }
     if let cachedURL {
       return cachedURL
     }
-    if channel.platform == .kick { return try await KickPlaybackService.previewHLSURL(for: login) }
+    if channel.platform == .kick {
+      let source = try await KickPlaybackService.previewSource(for: login)
+      try Task.checkCancellation()
+      if let id = source.channelID { ChatService.warmHistory(.kick(id), kickSlug: login.lowercased()) }
+      return source.url
+    }
     return try await PlaybackService.previewHLSURL(for: login)
   }
 

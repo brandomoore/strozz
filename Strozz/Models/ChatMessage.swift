@@ -38,6 +38,7 @@ struct CommunityGiftNotice: Sendable {
 /// A single chat line parsed from Twitch IRC or YouTube Live Chat.
 struct ChatMessage: Identifiable, Sendable {
     let id = UUID()
+    var twitchMessageID: String?
     let username: String
     /// Twitch user color as a `#RRGGBB` hex string, if the user set one.
     let colorHex: String?
@@ -95,7 +96,7 @@ struct ChatMessage: Identifiable, Sendable {
 extension ChatMessage {
     /// Parse one raw Twitch IRC line (tags + PRIVMSG) into a `ChatMessage`.
     /// Returns `nil` for any non-PRIVMSG line (PING, JOIN, server notices, …).
-    init?(ircLine line: String) {
+    init?(ircLine line: String, historyChannel: String? = nil) {
         var rest = Substring(line)
         var tags: [String: String] = [:]
         // A tagged PRIVMSG carries ~12-16 IRC tags; pre-size so the dictionary
@@ -126,6 +127,15 @@ extension ChatMessage {
         // Command: "PRIVMSG #channel :message text".
         let parts = rest.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
         guard parts.count >= 3, parts[0] == "PRIVMSG" else { return nil }
+        twitchMessageID = tags["id"]
+        if let historyChannel {
+            guard parts[1].lowercased() == "#\(historyChannel)", twitchMessageID?.isEmpty == false,
+                  tags["rm-deleted"] != "1", tags["rm-disabled"] != "1",
+                  let milliseconds = tags["tmi-sent-ts"].flatMap(Int64.init) else { return nil }
+            timestamp = Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+        } else {
+            timestamp = Date()
+        }
 
         var message = String(parts[2])
         if message.first == ":" { message.removeFirst() }
@@ -158,7 +168,6 @@ extension ChatMessage {
         self.source = .twitch
         self.systemMessage = nil
         self.replyParentLogin = tags["reply-parent-user-login"].flatMap { $0.isEmpty ? nil : $0.lowercased() }
-        self.timestamp = Date()
     }
 
     init(

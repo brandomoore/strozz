@@ -66,7 +66,11 @@ The feature list below describes the Apple TV app. See
 - **Badges and bits.** Global and channel badges plus cheermotes are shown just
   like they are on the web.
 - **Read anonymously, or chat when signed in.** Chat connects anonymously by
-  default and auto-reconnects; sign in to send messages.
+  default and auto-reconnects; sign in to send messages. On joining, chat
+  includes up to 20 messages from the past hour per Twitch or Kick channel
+  when available. Twitch history comes from Recent Messages; Kick supplies
+  its own. Live chat starts independently. On Apple TV, pausing on a live
+  preview or multiview pane for a second can preload the latest messages.
 - **Replay keeps up with live recordings.** After a deep rewind, chat replay
   checks for newly archived comments rather than stopping at the current last page.
 - **Make chat yours.** Adjust text and emote size, font (including

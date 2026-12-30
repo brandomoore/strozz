@@ -104,6 +104,13 @@ struct MultiviewPlayerView: View {
     }
   }
 
+  private var chatPreviewTarget: PlatformLiveTarget? {
+    guard scenePhase == .active, controller.expandedPaneID == nil, !controller.isBrowsing,
+      case .pane(let id) = focus, let pane = controller.panes.first(where: { $0.id == id }),
+      !pane.isLoading, !pane.hasError, !pane.model.isUsingAltSource else { return nil }
+    return pane.playbackTarget
+  }
+
   private var addableChannels: [FollowedChannel] {
     // Keyed on `channelKey`, not `id`: a streamer already on screen can appear
     // in the pool under a different id (see `FollowedChannel.channelKey`) and
@@ -207,6 +214,23 @@ struct MultiviewPlayerView: View {
         catch { break }
       }
       watchTracker.stop()
+    }
+    .task(id: chatPreviewTarget) {
+      guard let target = chatPreviewTarget else { return }
+      do {
+        try await Task.sleep(for: .seconds(1))
+        let login = target.channel.lowercased()
+        switch target.platform {
+        case .twitch: ChatService.warmHistory(.twitch(login))
+        case .kick:
+          guard let id = try await ChatService.fetchKickChannelInfo(slug: login)?.channelID,
+            !Task.isCancelled else { return }
+          ChatService.warmHistory(.kick(id), kickSlug: login)
+        case .youtube: break
+        }
+      } catch {
+        if !Task.isCancelled { debugPrint("Multiview chat preview unavailable", (error as NSError).code) }
+      }
     }
     .onChange(of: scenePhase) { _, phase in
       updateWatchRewards()

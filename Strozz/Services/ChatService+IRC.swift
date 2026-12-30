@@ -166,7 +166,16 @@ extension ChatService {
     let parsedMessages = await ingestPipeline.parseAndTokenize(messagePieces)
     guard !Task.isCancelled, sessionID == session, ircTransportID == transport,
       !ircFailurePending, !parsedMessages.isEmpty else { return }
-    enqueue(contextualizeCommunityGifts(parsedMessages))
+    guard !twitchHistoryIDs.isEmpty else {
+      enqueue(contextualizeCommunityGifts(parsedMessages))
+      return
+    }
+    let live = parsedMessages.filter { message in
+      guard let id = message.twitchMessageID else { return true }
+      return !twitchHistoryIDs.contains(id)
+    }
+    enqueue(contextualizeCommunityGifts(live))
+    if messages.count >= Self.joinHistoryLimit * 2 { twitchHistoryIDs.removeAll() }
   }
 
   private func contextualizeCommunityGifts(_ messages: [ChatMessage]) -> [ChatMessage] {

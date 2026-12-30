@@ -12,6 +12,7 @@ struct KickChannel: Identifiable, Codable, Hashable, Sendable {
   var startedAt: Date? = nil
   var youtubeTarget: String? = nil
   var thumbnailURL: URL? = nil
+  var channelID: Int? = nil
   var id: String { slug }
 
   var followedChannel: FollowedChannel {
@@ -97,10 +98,15 @@ enum KickPlaybackService {
   }
 
   static func previewHLSURL(for slug: String, original: Bool = false, load: Loader = defaultLoader) async throws -> URL {
+    try await previewSource(for: slug, original: original, load: load).url
+  }
+
+  static func previewSource(for slug: String, original: Bool = false, load: Loader = defaultLoader) async throws
+    -> (url: URL, channelID: Int?) {
     let resolved = try await resolve(slug, load: load)
     let video = resolved.playback.qualities.filter { !$0.isAudioOnly }
     guard let quality = original ? video.first : video.last else { throw Failure.unsupportedMedia }
-    return quality.url
+    return (quality.url, resolved.channel.channelID)
   }
 
   static func qualities(in text: String, base: URL) throws -> [StreamQuality] {
@@ -236,15 +242,17 @@ enum KickPlaybackService {
         let thumbnail: Thumbnail?
       }
       struct Chatroom: Decodable { let id: Int }
+      let id: Int?
       let slug: String
       let user: User?
       let livestream: Live?
       let chatroom: Chatroom?
       let playback_url: String?
-      enum CodingKeys: String, CodingKey { case slug, user, livestream, chatroom, playback_url }
+      enum CodingKeys: String, CodingKey { case id, slug, user, livestream, chatroom, playback_url }
       init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         guard values.contains(.livestream) else { throw Failure.invalidResponse }
+        id = try values.decodeIfPresent(Int.self, forKey: .id)
         slug = try values.decode(String.self, forKey: .slug)
         user = try values.decodeIfPresent(User.self, forKey: .user)
         livestream = try values.decodeIfPresent(Live.self, forKey: .livestream)
@@ -266,7 +274,7 @@ enum KickPlaybackService {
         viewerCount: payload.livestream?.show_view_count == false
           ? nil : payload.livestream?.viewer_count ?? payload.livestream?.viewers,
         isLive: payload.livestream != nil,
-        chatroomID: payload.chatroom?.id, imageURL: payload.user?.profile_pic)
+        chatroomID: payload.chatroom?.id, imageURL: payload.user?.profile_pic, channelID: payload.id)
     if let raw = payload.livestream?.created_at {
       let formatter = ISO8601DateFormatter()
       channel.startedAt = formatter.date(from: raw.contains("T") ? raw : raw.replacingOccurrences(of: " ", with: "T") + "Z")

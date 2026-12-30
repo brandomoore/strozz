@@ -31,6 +31,14 @@ actor ChatIngestPipeline {
     self.snapshot = snapshot
   }
 
+  func twitchHistory(_ data: Data, login: String) throws -> [ChatMessage] {
+    struct RecentMessages: Decodable { let messages: [String] }
+    let lines = try JSONDecoder().decode(RecentMessages.self, from: data).messages
+    return tokenize(lines.suffix(ChatService.joinHistoryLimit).compactMap {
+      ChatMessage(ircLine: $0, historyChannel: login)
+    })
+  }
+
   /// Parse PRIVMSG/USERNOTICE IRC line pieces into segment-attached messages.
   /// Preserves the original precedence from `ChatService.handle`: a highlighted
   /// USERNOTICE is tried first, then a plain PRIVMSG.

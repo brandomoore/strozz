@@ -195,6 +195,7 @@ targets:
       - path: StrozzTests/TwitchChannelFollowTests.swift
       - path: StrozzTests/TwitchGIFTests.swift
       - path: StrozzTests/ChatBadgeRenderingTests.swift
+      - path: StrozzTests/ChatJoinHistoryTests.swift
       - path: StrozzTests/ChatTextWrappingTests.swift
       - path: StrozzTests/YouTubeMergedChatViewerTests.swift
       - path: StrozzTests/YouTubeAccountRemovalTests.swift
