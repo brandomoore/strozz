@@ -1385,13 +1385,14 @@ extension PlayerView {
       let generation = mon.beginOfflineProbe(at: Date(), cooldown: offlineProbeCooldownSeconds)
     else { return }
     let channel = activeChannel
+    let target = currentLiveTarget
     let sessionID = model.playbackTelemetry.sessionID
     model.offlineProbeTask = Task { @MainActor in
       let status = await loadCurrentStreamStatus(channel)
       guard !Task.isCancelled, mon.finishOfflineProbe(generation: generation) else { return }
       model.offlineProbeTask = nil
       guard !isLoading, !isOffline, !isVOD, !isUsingAltSource, shouldPlayAltSource,
-        channel == activeChannel, sessionID == model.playbackTelemetry.sessionID,
+        channel == activeChannel, target == currentLiveTarget, sessionID == model.playbackTelemetry.sessionID,
         item === player.currentItem
       else { return }
       recordPlaybackEvent(

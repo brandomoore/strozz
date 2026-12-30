@@ -179,6 +179,9 @@ precedence. Pending source recovery is invalidated before presenting offline.
 On TV, a failed live load or foreground source refresh checks the current
 channel before showing a playback error. Confirmed endings show Offline and
 View Channel, without Try Again. A failed lookup alone never confirms an ending.
+Compact multiview panes do not run the creator session. While a pane shows a
+playback error, it rechecks status after 8 seconds, then 16, then every 30
+seconds so a stale live response does not require a manual retry.
 `broadcast_status_updated` records the evidence separately from transport and
 decoder failures. This does not change retry limits or provide automatic fallback
 to the standard player.

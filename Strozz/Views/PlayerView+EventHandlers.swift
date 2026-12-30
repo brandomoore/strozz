@@ -110,6 +110,9 @@ extension PlayerView {
       guard !isMultiviewCompact else { return }
       await monitorWatchRewards()
     }
+    .task(id: failedPaneTarget) {
+      await monitorFailedPane()
+    }
     .task(id: MultiviewLoadRequest(reloadID: model.multiviewContext?.reloadID, browsing: isMultiviewBrowsing)) {
       if isMultiviewBrowsing {
         suspendMultiviewForBrowsing()

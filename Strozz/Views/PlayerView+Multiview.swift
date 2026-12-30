@@ -9,6 +9,27 @@ struct MultiviewLoadRequest: Equatable {
 extension PlayerView {
   var isMultiviewBrowsing: Bool { model.multiviewContext?.isBrowsing == true }
 
+  var failedPaneTarget: PlatformLiveTarget? {
+    guard isMultiviewCompact, errorMessage != nil, !isLoading, !isOffline,
+      !isVOD, !isUsingAltSource, shouldPlayAltSource else { return nil }
+    return currentLiveTarget
+  }
+
+  // Compact panes don't run the creator session, and the playback watchdog
+  // stops on failure. The first status lookup can still see a just-ended stream as live.
+  func monitorFailedPane() async {
+    guard let target = failedPaneTarget else { return }
+    var delay = offlineProbeCooldownSeconds
+    while !Task.isCancelled {
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard !Task.isCancelled, failedPaneTarget == target else { return }
+      probeOfflineIfStreamEnded(allowMissingItem: true)
+      await model.offlineProbeTask?.value
+      guard failedPaneTarget == target else { return }
+      delay = min(delay * 2, 30)
+    }
+  }
+
   var multiviewChannel: FollowedChannel {
     let target = currentLiveTarget
     var value = FollowedChannel(id: target.channel, login: target.channel,

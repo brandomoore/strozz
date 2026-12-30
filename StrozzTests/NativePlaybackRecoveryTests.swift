@@ -220,6 +220,35 @@ final class NativeRecoveryIntegrationTests: XCTestCase {
     }
   }
 
+  func testFailedCompactPaneRechecksStaleLiveStatusWithoutManualRetry() async {
+    let gate = OfflineStatusReplyGate()
+    await withModel(loadStreamStatus: { _ in await gate.load() }) { model, view in
+      model.multiviewContext = MultiviewPlaybackContext()
+      model.isUserPaused = false
+      view.failNativeHLS(.invalidMedia)
+      for _ in 0..<100 {
+        if await gate.isWaiting { break }
+        try? await Task.sleep(for: .milliseconds(5))
+      }
+      guard await gate.isWaiting else { return XCTFail("Missing initial status check") }
+      await gate.reply(.live)
+      await model.offlineProbeTask?.value
+      XCTAssertNotNil(model.errorMessage)
+      let monitor = Task { await view.monitorFailedPane() }
+      defer { monitor.cancel() }
+      for _ in 0..<100 {
+        if await gate.isWaiting { break }
+        try? await Task.sleep(for: .milliseconds(100))
+      }
+      guard await gate.isWaiting else { return XCTFail("Missing automatic status recheck") }
+      await gate.reply(.offline)
+      await model.offlineProbeTask?.value
+      XCTAssertTrue(model.isOffline)
+      XCTAssertNil(model.errorMessage)
+      XCTAssertNil(view.failedPaneTarget)
+    }
+  }
+
   func testTerminalNativeFailureDoesNotCallLiveOrUnknownStreamsOffline() async {
     for status in [StreamLiveStatus.live, .unknown] {
       await withModel(loadStreamStatus: { _ in status }) { model, view in
