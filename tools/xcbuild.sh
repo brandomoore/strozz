@@ -79,4 +79,155 @@ if [[ -n "$_xcbuild_build_number" && "$*" != *"CURRENT_PROJECT_VERSION="* ]]; th
   _xcbuild_extra+=("CURRENT_PROJECT_VERSION=$_xcbuild_build_number")
 fi
 
-xcodebuild "$@" ${_xcbuild_extra[@]+"${_xcbuild_extra[@]}"}
+# Query-only invocations bypass the host build slot queue and cache flags so
+# callers parsing stdout (-showBuildSettings, -list, etc.) stay fast and clean.
+_xcbuild_is_query=0
+for _arg in "$@"; do
+  case "$_arg" in
+    -showBuildSettings|-list|-version|-showdestinations|-showsdks|-showBuildTimingSummary)
+      _xcbuild_is_query=1
+      break
+      ;;
+  esac
+done
+
+if [[ "$_xcbuild_is_query" == "1" ]]; then
+  exec xcodebuild "$@" ${_xcbuild_extra[@]+"${_xcbuild_extra[@]}"}
+fi
+
+# Enable Xcode's shared compilation/module caches and disable index-store churn
+# on local builds unless explicitly disabled or running in CI.
+if [[ "${CI:-}" != "true" && "${GITHUB_ACTIONS:-}" != "true" \
+      && "${STROZZ_DISABLE_SHARED_CACHE:-0}" != "1" \
+      && "${PLOZZ_DISABLE_SHARED_CACHE:-0}" != "1" ]]; then
+  _xcbuild_dd_root="$HOME/Library/Developer/Xcode/DerivedData"
+  if [[ "$*" != *"COMPILATION_CACHE_ENABLE_CACHING="* ]]; then
+    _xcbuild_extra+=(
+      "COMPILATION_CACHE_ENABLE_CACHING=YES"
+      "COMPILATION_CACHE_CAS_PATH=$_xcbuild_dd_root/CompilationCache.noindex"
+      "COMPILATION_CACHE_LIMIT_SIZE=20480"
+    )
+  fi
+  if [[ "$*" != *"MODULE_CACHE_DIR="* ]]; then
+    _xcbuild_extra+=("MODULE_CACHE_DIR=$_xcbuild_dd_root/ModuleCache.noindex")
+  fi
+  if [[ "$*" != *"COMPILER_INDEX_STORE_ENABLE="* ]]; then
+    _xcbuild_extra+=("COMPILER_INDEX_STORE_ENABLE=NO")
+  fi
+fi
+
+# Share the host-wide 2-slot build queue (~/.local/state/plozz-build-slots) with
+# Plozz and scale -jobs dynamically (10 solo, 6 when another slot is busy).
+_xcbuild_has_jobs=0
+for _arg in "$@"; do
+  if [[ "$_arg" == "-jobs" ]]; then
+    _xcbuild_has_jobs=1
+    break
+  fi
+done
+_xcbuild_jobs_args=()
+_xcbuild_jobs_auto=0
+if [[ "$_xcbuild_has_jobs" == "0" ]]; then
+  if [[ -n "${PLOZZ_XCODE_JOBS:-}" ]]; then
+    _xcbuild_jobs_args=(-jobs "$PLOZZ_XCODE_JOBS")
+  else
+    _xcbuild_jobs_args=(-jobs 10)
+    _xcbuild_jobs_auto=1
+  fi
+fi
+
+_xcbuild_slots_dir="${PLOZZ_BUILD_SLOTS_DIR:-$HOME/.local/state/plozz-build-slots}"
+_xcbuild_max_slots="${PLOZZ_MAX_CONCURRENT_BUILDS:-2}"
+if [[ "${CI:-}" == "true" || "${GITHUB_ACTIONS:-}" == "true" || "$_xcbuild_max_slots" == "0" ]]; then
+  exec xcodebuild ${_xcbuild_jobs_args[@]+"${_xcbuild_jobs_args[@]}"} "$@" ${_xcbuild_extra[@]+"${_xcbuild_extra[@]}"}
+fi
+
+_xcbuild_slot_script='
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+slots_dir = Path(sys.argv[1])
+max_slots = max(1, int(sys.argv[2]))
+auto_jobs = sys.argv[3] == "1"
+sep = sys.argv.index("--")
+cmd = list(sys.argv[sep + 1 :])
+
+slots_dir.mkdir(parents=True, exist_ok=True)
+lock_fh = None
+my_slot = -1
+announced = False
+while lock_fh is None:
+    for idx in range(max_slots):
+        p = slots_dir / f"slot-{idx}.lock"
+        fh = p.open("a+")
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_fh = fh
+            my_slot = idx
+            break
+        except BlockingIOError:
+            fh.close()
+    if lock_fh is None:
+        if not announced:
+            print(f"Waiting for shared host build slot ({max_slots} active)...", file=sys.stderr, flush=True)
+            announced = True
+        time.sleep(0.5)
+
+keep_fds = []
+for name in ("APPLE_BUILD_LEASE_FD",):
+    raw = os.environ.get(name)
+    if raw:
+        try:
+            fd = int(raw)
+            if fd >= 3:
+                os.fstat(fd)
+                keep_fds.append(fd)
+        except (ValueError, OSError):
+            pass
+
+if auto_jobs and max_slots > 1:
+    sibling_busy = False
+    for idx in range(max_slots):
+        if idx == my_slot:
+            continue
+        probe_fh = (slots_dir / f"slot-{idx}.lock").open("a+")
+        try:
+            fcntl.flock(probe_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sibling_busy = True
+        finally:
+            probe_fh.close()
+        if sibling_busy:
+            break
+    if sibling_busy:
+        for idx in range(len(cmd) - 1):
+            if cmd[idx] == "-jobs" and cmd[idx + 1] == "10":
+                cmd[idx + 1] = "6"
+                break
+
+proc = None
+
+def _forward(signum, _frame):
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.send_signal(signum)
+        except OSError:
+            pass
+
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, _forward)
+
+try:
+    proc = subprocess.Popen(cmd, pass_fds=tuple(keep_fds))
+    sys.exit(proc.wait())
+finally:
+    lock_fh.close()
+'
+
+/usr/bin/python3 -c "$_xcbuild_slot_script" "$_xcbuild_slots_dir" "$_xcbuild_max_slots" "$_xcbuild_jobs_auto" -- \
+  xcodebuild ${_xcbuild_jobs_args[@]+"${_xcbuild_jobs_args[@]}"} "$@" ${_xcbuild_extra[@]+"${_xcbuild_extra[@]}"}
