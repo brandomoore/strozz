@@ -142,8 +142,6 @@ struct MobilePlayerAudioControl: View {
   var onInteractionChanged: (Bool) -> Void = { _ in }
   @State private var isEditing = false
   @State private var isHovered = false
-  @Environment(\.themePalette) private var palette
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
     if MobilePlaybackModel.supportsVolumeAdjustment {
@@ -151,7 +149,7 @@ struct MobilePlayerAudioControl: View {
         MobilePlayerVolumeSlider(value: Binding(
           get: { model.isMuted ? 0 : model.volume },
           set: { model.setVolume($0); onInteraction() }),
-          foreground: reduceTransparency ? palette.chromeOnOpaque : palette.videoControlForeground
+          foreground: .primary
         ) { editing in
             isEditing = editing
             onInteraction()
@@ -274,42 +272,35 @@ struct MobilePlayerGlassContainer<Content: View>: View {
 }
 
 struct MobilePlayerButtonSurface: ViewModifier {
-  @Environment(\.themePalette) private var palette
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
   func body(content: Content) -> some View {
     content
-      .foregroundStyle(reduceTransparency ? palette.chromeOnOpaque : palette.videoControlForeground)
       .contentShape(Capsule())
-      .modifier(MobilePlayerButtonAppearance(palette: palette, opaque: reduceTransparency))
-      .environment(\.colorScheme, reduceTransparency ? palette.chromeColorScheme : .dark)
+      .modifier(MobilePlayerGroupSurface())
   }
 }
 
 struct MobilePlayerGroupSurface: ViewModifier {
-  @Environment(\.themePalette) private var palette
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.accessibilityReduceTransparency) private var opaque
 
   func body(content: Content) -> some View {
     content
-      .foregroundStyle(reduceTransparency ? palette.chromeOnOpaque : palette.videoControlForeground)
+      .foregroundStyle(.primary)
+      .tint(.primary)
       // Keep individual button hit shapes; a group contentShape also expands VoiceOver frames.
-      .modifier(MobilePlayerButtonAppearance(palette: palette, opaque: reduceTransparency))
-      .environment(\.colorScheme, reduceTransparency ? palette.chromeColorScheme : .dark)
+      .modifier(MobilePlayerButtonAppearance(opaque: opaque))
   }
 }
 
 struct MobilePlayerButtonAppearance: ViewModifier {
-  let palette: ThemePalette
   let opaque: Bool
 
   func body(content: Content) -> some View {
     if opaque {
       content
-        .background(palette.chromeOpaqueSurface, in: Capsule())
-        .overlay { Capsule().strokeBorder(palette.chromeOpaqueBorder, lineWidth: 0.5).allowsHitTesting(false) }
+        .background(.background, in: Capsule())
+        .overlay { Capsule().strokeBorder(.separator, lineWidth: 0.5).allowsHitTesting(false) }
     } else if #available(iOS 26.0, *) {
-      content.glassEffect(.regular.tint(palette.videoControlScrim.opacity(0.55)).interactive(), in: Capsule())
+      content.glassEffect(.regular.interactive(), in: Capsule())
     } else {
       content.background(.regularMaterial, in: Capsule())
     }
@@ -468,12 +459,7 @@ struct MobileQualitySheet: View {
 
 struct MobileAirPlayPicker: UIViewRepresentable {
   let onPresentation: (Bool) -> Void
-  @Environment(\.themePalette) private var palette
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-  private var foreground: UIColor {
-    UIColor(reduceTransparency ? palette.chromeOnOpaque : palette.videoControlForeground)
-  }
+  private var foreground: UIColor { .label }
 
   func makeCoordinator() -> Coordinator { Coordinator(onPresentation: onPresentation) }
 

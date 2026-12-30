@@ -233,6 +233,27 @@ final class MobileChatTests: XCTestCase {
     XCTAssertEqual(actual.height, expected.height, accuracy: 0.000001, file: file, line: line)
   }
 
+  func testNarrowChatGivesTypingItsOwnRowAbovePointsAndActions() {
+    let app = XCUIApplication()
+    app.launchEnvironment["STROZZ_LAYOUT_FIXTURE"] = "composer"
+    app.launchEnvironment["STROZZ_REWARDS_FIXTURE"] = "1"
+    app.launchEnvironment["STROZZ_NARROW_COMPOSER"] = "1"
+    app.launch()
+    defer { app.terminate() }
+    let field = app.textViews["mobile-chat-composer-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    XCTAssertGreaterThanOrEqual(field.frame.width, 195)
+    field.tap()
+    field.typeText("I can type a full message")
+    for id in ["mobile-chat-rewards", "mobile-chat-emotes", "mobile-chat-send"] {
+      let button = app.buttons[id]
+      XCTAssertTrue(button.isHittable)
+      XCTAssertGreaterThanOrEqual(button.frame.minY, field.frame.maxY - 1)
+    }
+    app.buttons["mobile-chat-send"].tap()
+    XCTAssertEqual(app.staticTexts["composer-submitted"].label, "I can type a full message")
+  }
+
   func testCompactPointsOpenDetailsWithoutLosingTheDraft() {
     let app = XCUIApplication()
     app.launchEnvironment["STROZZ_LAYOUT_FIXTURE"] = "composer"

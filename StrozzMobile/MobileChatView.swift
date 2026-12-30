@@ -430,13 +430,20 @@ struct MobileChatComposerInput: View {
   var onEmotes: (() -> Void)? = nil
   @Environment(\.themePalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var stacked = false
+  @ScaledMetric(relativeTo: .body) private var minimumTypingWidth = 124
 
   var body: some View {
     let hasDraft = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let canSend = !sending && hasDraft
+    let buttons: CGFloat = onEmotes == nil ? 52 : 104
+    let points: CGFloat = rewards == nil ? 0 : 80
+    let inlineWidth = minimumTypingWidth + 18 + buttons + points
+    let layout = stacked ? AnyLayout(VStackLayout(spacing: 0))
+      : AnyLayout(HStackLayout(alignment: .bottom, spacing: 8))
     HStack(alignment: .bottom, spacing: 8) {
-      if let rewards { MobileChatRewardsButton(summary: rewards) }
-      HStack(alignment: .bottom, spacing: 8) {
+      if let rewards, !stacked { MobileChatRewardsButton(summary: rewards) }
+      layout {
         MobileChatTextInput(text: $text, sending: sending, onSend: onSend, selection: selection)
           .overlay(alignment: .topLeading) {
             if text.isEmpty {
@@ -449,32 +456,18 @@ struct MobileChatComposerInput: View {
             }
           }
           .padding(.leading, 14)
-        if let onEmotes {
-          MobileEmoteMenuButton(action: onEmotes)
-            .disabled(sending)
-        }
-        Button(action: hasDraft ? onSend : onSettings) {
-          ZStack {
-            Circle().fill(palette.chatSidePrimaryText.opacity(canSend ? 1 : 0.08))
-              .frame(width: 36, height: 36)
-            Icon(glyph: hasDraft ? .arrowUp : .dots, size: 20)
-              .foregroundStyle(canSend ? palette.chatSideSurface : palette.chatSidePrimaryText)
-              .opacity(sending ? 0 : 1)
-            if sending {
-              ProgressView()
-                .tint(palette.chatSidePrimaryText)
-                .controlSize(.small)
-            }
+          .padding(.trailing, stacked ? 14 : 0)
+        HStack(spacing: stacked ? 0 : 8) {
+          if stacked {
+            if let rewards { MobileChatRewardsButton(summary: rewards).padding(.leading, 8) }
+            Spacer(minLength: 0)
           }
-          .frame(width: 44, height: 44)
-          .contentShape(Rectangle())
+          if let onEmotes {
+            MobileEmoteMenuButton(action: onEmotes)
+              .disabled(sending)
+          }
+          sendButton(hasDraft: hasDraft, canSend: canSend)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(hasDraft ? Text("Send message") : Text("Chat settings"))
-        .accessibilityValue(sending ? Text("Sending") : Text(""))
-        .accessibilityIdentifier(hasDraft ? "mobile-chat-send" : "mobile-chat-settings")
-        .disabled(sending)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: hasDraft)
       }
       .padding(.leading, 4)
       .background { MobileChatComposerSurface(reduceTransparency: reduceTransparency) }
@@ -486,6 +479,35 @@ struct MobileChatComposerInput: View {
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("mobile-chat-composer")
     }
+    .frame(maxWidth: .infinity)
+    .onGeometryChange(for: Bool.self) { geometry in
+      geometry.size.width < inlineWidth
+    } action: { stacked = $0 }
+  }
+
+  private func sendButton(hasDraft: Bool, canSend: Bool) -> some View {
+    Button(action: hasDraft ? onSend : onSettings) {
+      ZStack {
+        Circle().fill(palette.chatSidePrimaryText.opacity(canSend ? 1 : 0.08))
+          .frame(width: 36, height: 36)
+        Icon(glyph: hasDraft ? .arrowUp : .dots, size: 20)
+          .foregroundStyle(canSend ? palette.chatSideSurface : palette.chatSidePrimaryText)
+          .opacity(sending ? 0 : 1)
+        if sending {
+          ProgressView()
+            .tint(palette.chatSidePrimaryText)
+            .controlSize(.small)
+        }
+      }
+      .frame(width: 44, height: 44)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(hasDraft ? Text("Send message") : Text("Chat settings"))
+    .accessibilityValue(sending ? Text("Sending") : Text(""))
+    .accessibilityIdentifier(hasDraft ? "mobile-chat-send" : "mobile-chat-settings")
+    .disabled(sending)
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: hasDraft)
   }
 }
 

@@ -36,6 +36,7 @@ struct MobileChatLayoutFixture: View {
 }
 
 struct MobileChatComposerFixture: View {
+  private let narrow = ProcessInfo.processInfo.environment["STROZZ_NARROW_COMPOSER"] == "1"
   @State private var draft = ""
   @State private var submitted = ""
   @State private var theme = AppTheme.light
@@ -66,10 +67,11 @@ struct MobileChatComposerFixture: View {
       }, onSettings: { showSettings = true }, reduceTransparency: opaque,
         rewards: ProcessInfo.processInfo.environment["STROZZ_REWARDS_FIXTURE"] == "1"
           ? MobileChatRewardsSummary(balance: 57990, name: "Delibird's", imageURL: nil,
-              streak: 10, errorMessage: nil) : nil)
+              streak: 10, errorMessage: nil) : nil, onEmotes: narrow ? {} : nil)
       .padding(.leading, ProcessInfo.processInfo.environment["STROZZ_REWARDS_FIXTURE"] == "1" ? 8 : 12)
       .padding(.trailing, 12)
       .padding(.vertical, 4)
+      .frame(width: narrow ? 250 : nil)
     }
     .background(palette.chatSideSurface)
     .environment(\.themePalette, palette)

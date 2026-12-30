@@ -9,9 +9,11 @@ final class MobileLoadingPresentationTests: XCTestCase {
     for theme in AppTheme.allCases {
       let palette = theme.palette(systemColorScheme: .light)
       let image = try render(
-        Rectangle().fill(palette.chromeOnOpaque).frame(width: 8, height: 8)
+        Rectangle().fill(.primary).frame(width: 8, height: 8)
           .frame(width: 44, height: 44)
-          .modifier(MobilePlayerButtonAppearance(palette: palette, opaque: true)))
+          .modifier(MobilePlayerButtonAppearance(opaque: true))
+          .environment(\.themePalette, palette)
+          .environment(\.colorScheme, palette.chromeColorScheme))
       let background = try luminance(image, x: 4, y: 22)
       let foreground = try luminance(image, x: 22, y: 22)
       XCTAssertGreaterThanOrEqual((max(background, foreground) + 0.05) / (min(background, foreground) + 0.05),
