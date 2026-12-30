@@ -14,13 +14,34 @@ final class MobileHomeLayoutTests: XCTestCase {
             MobileChannelCard(channel: LoadingSkeleton.channels[0])
               .modifier(LoadingSkeletonStyle())
               .environment(\.dynamicTypeSize, typeSize).environment(\.themePalette, palette))
-          let loaded = UIHostingController(rootView:
-            MobileChannelCard(channel: channel("Streamer"))
-              .environment(\.dynamicTypeSize, typeSize).environment(\.themePalette, palette))
           let proposal = CGSize(width: width, height: UIView.layoutFittingExpandedSize.height)
-          XCTAssertEqual(skeleton.sizeThatFits(in: proposal).height, loaded.sizeThatFits(in: proposal).height, accuracy: 1)
+          func loadedHeight(_ title: String) -> CGFloat {
+            UIHostingController(rootView: MobileChannelCard(channel: channel("Streamer", title: title))
+              .environment(\.dynamicTypeSize, typeSize).environment(\.themePalette, palette))
+              .sizeThatFits(in: proposal).height
+          }
+          let height = skeleton.sizeThatFits(in: proposal).height
+          XCTAssertGreaterThanOrEqual(height, loadedHeight("One") - 1)
+          XCTAssertLessThanOrEqual(height, loadedHeight("One\nTwo") + 1)
         }
       }
+    }
+  }
+
+  func testStreamTitleOnlyTakesASecondLineWhenNeeded() {
+    let proposal = CGSize(width: 356, height: UIView.layoutFittingExpandedSize.height)
+    for following in [false, true] {
+      func height(_ title: String) -> CGFloat {
+        let stream = channel("Streamer", title: title)
+        let view = Group {
+          if following { MobileFollowingRow(channel: stream) }
+          else { MobileChannelCard(channel: stream) }
+        }
+        return UIHostingController(rootView: view.environment(\.dynamicTypeSize, .large))
+          .sizeThatFits(in: proposal).height
+      }
+      XCTAssertGreaterThan(height("One\nTwo"), height("One") + 10)
+      XCTAssertEqual(height("One\nTwo"), height("One\nTwo\nThree"), accuracy: 1)
     }
   }
 
@@ -258,10 +279,12 @@ final class MobileHomeLayoutTests: XCTestCase {
   func testCategoryAndFollowingSkeletonsReserveMetadataLines() {
     let proposal = CGSize(width: 356, height: UIView.layoutFittingExpandedSize.height)
     let loading = UIHostingController(rootView: MobileFollowingRow(channel: LoadingSkeleton.channels[0]))
-    for live in [false, true] {
-      let loaded = UIHostingController(rootView: MobileFollowingRow(channel: channel("Streamer", live: live)))
-      XCTAssertEqual(loading.sizeThatFits(in: proposal).height, loaded.sizeThatFits(in: proposal).height, accuracy: 1)
+    func rowHeight(_ title: String, live: Bool = true) -> CGFloat {
+      UIHostingController(rootView: MobileFollowingRow(channel: channel("Streamer", live: live, title: title)))
+        .sizeThatFits(in: proposal).height
     }
+    XCTAssertEqual(loading.sizeThatFits(in: proposal).height, rowHeight("One"), accuracy: 1)
+    XCTAssertEqual(rowHeight("", live: false), rowHeight("One\nTwo"), accuracy: 1)
 
     let categoryProposal = CGSize(width: 110, height: UIView.layoutFittingExpandedSize.height)
     let categoryLoading = UIHostingController(rootView: MobileCategoryCard(category: LoadingSkeleton.categories[0]))
@@ -273,9 +296,10 @@ final class MobileHomeLayoutTests: XCTestCase {
     }
   }
 
-  private func channel(_ name: String, category: String = "Just Chatting", live: Bool = true) -> FollowedChannel {
+  private func channel(_ name: String, category: String = "Just Chatting", live: Bool = true,
+                       title: String = "A live stream with a longer title") -> FollowedChannel {
     FollowedChannel(id: name, login: name.lowercased(), displayName: name,
-                    title: "A live stream with a longer title", gameName: category, viewerCount: 7500,
+                    title: title, gameName: category, viewerCount: 7500,
                     thumbnailURL: nil, profileImageURL: nil, isLive: live)
   }
 

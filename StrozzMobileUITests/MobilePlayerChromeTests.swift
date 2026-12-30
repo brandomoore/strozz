@@ -373,6 +373,7 @@ final class MobilePlayerChromeTests: XCTestCase {
     capture(app, "Native grouped glass player controls in light appearance")
     let topGroup = app.otherElements["mobile-player-top-actions"]
     let bottomGroup = app.otherElements["mobile-player-bottom-actions"]
+    try assertDarkGlyphVisible(app.buttons["mobile-go-live"])
     XCTAssertEqual(topGroup.frame.height, 44, accuracy: 1)
     XCTAssertEqual(topGroup.frame.minX, app.buttons["mobile-playback-mode"].frame.minX, accuracy: 1)
     XCTAssertEqual(topGroup.frame.maxX, topGroup.buttons["Close player"].frame.maxX, accuracy: 1)

@@ -50,6 +50,25 @@ final class ChatJoinHistoryTests: XCTestCase {
     XCTAssertTrue(chat.filterAndRememberKickMessages(repeated).isEmpty)
   }
 
+  func testMergedHistoryDoesNotCountAsLiveTrafficInEitherOrder() async throws {
+    let lines = (0..<20).map { "@id=\($0);tmi-sent-ts=1699999900000 :v!v@h PRIVMSG #room :msg-\($0)" }
+    let twitch = response(try JSONEncoder().encode(["messages": lines]))
+    let rows = (0..<20).map { i in
+      ["id": "\(i)", "chat_id": 42, "sender": ["username": "viewer"],
+       "content": "kick-\(i)", "created_at": "2023-11-14T22:13:19.123Z"] as [String: Any]
+    }
+    let kick = response(try JSONSerialization.data(withJSONObject: ["data": ["messages": rows]]))
+    for twitchFirst in [false, true] {
+      let chat = ChatService()
+      defer { chat.disconnect() }
+      if twitchFirst { await chat.loadJoinHistory(.twitch("room"), before: join, load: twitch).value }
+      await chat.loadJoinHistory(.kick(42), before: join, load: kick).value
+      if !twitchFirst { await chat.loadJoinHistory(.twitch("room"), before: join, load: twitch).value }
+      XCTAssertEqual(chat.messages.count, 40)
+      XCTAssertEqual(chat.messages.last?.timestamp.timeIntervalSince1970 ?? 0, 1699999999.123, accuracy: 0.001)
+    }
+  }
+
   func testHistoryRespectsPlayheadAndCannotOutliveSession() async throws {
     let chat = ChatService()
     let now = Date()

@@ -65,7 +65,15 @@ extension ChatService {
   }
 
   private var needsJoinHistory: Bool {
-    messages.count + pendingAppends.count + syncBuffer.count < Self.joinHistoryLimit
+    // A merged channel's scrollback isn't a burst of live traffic.
+    var remaining = Self.joinHistoryLimit
+    for batch in [messages, pendingAppends] {
+      for message in batch where !message.isJoinHistory {
+        remaining -= 1
+        if remaining == 0 { return false }
+      }
+    }
+    return syncBuffer.lazy.filter { !$0.message.isJoinHistory }.prefix(remaining).count < remaining
   }
 
   func loadJoinHistory(_ room: HistoryRoom, before: Date = Date(),
@@ -124,6 +132,8 @@ extension ChatService {
   }
 
   private func insertJoinHistory(_ history: [ChatMessage]) {
+    var history = history
+    for index in history.indices { history[index].isJoinHistory = true }
     let cutoff = chatSyncEnabled && chatSyncDelaySeconds >= chatSyncMinDelaySeconds
       ? Date().addingTimeInterval(-chatSyncDelaySeconds) : Date.distantFuture
     let visible = history.filter { $0.timestamp <= cutoff }

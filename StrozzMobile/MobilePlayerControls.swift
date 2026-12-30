@@ -148,9 +148,7 @@ struct MobilePlayerAudioControl: View {
       HStack(spacing: 8) {
         MobilePlayerVolumeSlider(value: Binding(
           get: { model.isMuted ? 0 : model.volume },
-          set: { model.setVolume($0); onInteraction() }),
-          foreground: .primary
-        ) { editing in
+          set: { model.setVolume($0); onInteraction() })) { editing in
             isEditing = editing
             onInteraction()
           }
@@ -193,7 +191,6 @@ struct MobilePlayerAudioControl: View {
 // SwiftUI's large slider thumb. Touch-down also holds controls before a drag starts.
 private struct MobilePlayerVolumeSlider: UIViewRepresentable {
   @Binding var value: Float
-  let foreground: Color
   let onEditingChanged: (Bool) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -220,7 +217,8 @@ private struct MobilePlayerVolumeSlider: UIViewRepresentable {
     context.coordinator.parent = self
     slider.value = value
     slider.accessibilityValue = Double(value).formatted(.percent.precision(.fractionLength(0)))
-    let color = UIColor(foreground)
+    let color = UIColor.label.resolvedColor(with: UITraitCollection(
+      userInterfaceStyle: context.environment.colorScheme == .dark ? .dark : .light))
     slider.minimumTrackTintColor = color
     slider.maximumTrackTintColor = color.withAlphaComponent(0.25)
     if context.coordinator.thumbColor != color {
@@ -284,7 +282,7 @@ struct MobilePlayerGroupSurface: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .foregroundStyle(.primary)
+      .foregroundStyle(Color.primary)
       .tint(.primary)
       // Keep individual button hit shapes; a group contentShape also expands VoiceOver frames.
       .modifier(MobilePlayerButtonAppearance(opaque: opaque))

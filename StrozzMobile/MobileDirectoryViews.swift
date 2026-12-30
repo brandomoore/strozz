@@ -375,7 +375,7 @@ struct MobileChannelCard: View {
             ChannelPlatformIcons(channel: channel)
             Text(channel.displayName).font(.headline).lineLimit(1, reservesSpace: true)
           }
-          Text(channel.title).font(.subheadline).lineLimit(2, reservesSpace: true)
+          Text(channel.title).font(.subheadline).lineLimit(2)
           Text(channel.gameName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer(minLength: 0)

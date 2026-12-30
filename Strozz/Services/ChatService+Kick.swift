@@ -337,7 +337,8 @@ extension ChatService {
 
     let timestamp: Date
     if let created = root["created_at"] as? String,
-      let date = (try? Date(created, strategy: .iso8601)) ?? (try? Date(created, strategy: .iso8601.time(includingFractionalSeconds: true)))
+      let date = (try? Date(created, strategy: .iso8601))
+        ?? (try? Date(created, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
     {
       timestamp = date
     } else {

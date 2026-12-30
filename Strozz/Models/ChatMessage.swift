@@ -39,6 +39,7 @@ struct CommunityGiftNotice: Sendable {
 struct ChatMessage: Identifiable, Sendable {
     let id = UUID()
     var twitchMessageID: String?
+    var isJoinHistory = false
     let username: String
     /// Twitch user color as a `#RRGGBB` hex string, if the user set one.
     let colorHex: String?

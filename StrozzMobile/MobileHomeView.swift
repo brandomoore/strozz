@@ -678,7 +678,7 @@ struct MobileFollowingRow: View {
           ChannelPlatformIcons(channel: channel)
           Text(channel.displayName).font(.headline).lineLimit(1)
         }
-        if channel.isLive { Text(channel.title).font(.subheadline).lineLimit(2, reservesSpace: true) }
+        if channel.isLive { Text(channel.title).font(.subheadline).lineLimit(2) }
         else {
           Text(channel.platform == .kick ? "Offline · Channel profile" : "Offline · Profile and past broadcasts")
             .font(.subheadline).foregroundStyle(.secondary)
