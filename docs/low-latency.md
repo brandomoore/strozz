@@ -148,6 +148,9 @@ needs a reciprocal Kick link or matching explicit YouTube identity; ambiguous
 reverse mappings are rejected. Native **Linked creator channels** settings
 provide explicit, validated, device-local persisted links when discovery cannot
 prove the association. Never fall back to guessed handles for merged chat.
+If tvOS evicts the downloaded YouTube alias table, the next launch must fetch
+it without a saved ETag or refresh delay. A Twitch profile may link a different
+YouTube channel than the one used for live broadcasts.
 Twitch sending uses the linked Twitch account even when video is Kick/YouTube;
 earning watch rewards and Twitch VOD lookup still require actual Twitch video.
 
@@ -160,6 +163,8 @@ still applies when enabled, but received YouTube batches enter the common ingest
 pipeline immediately rather than trickling across another poll interval.
 `CreatorLiveSessionTests` covers video-switch continuity, explicit identity,
 persistence/reverse entry, independent counts, expiry, and stop/suspend fences.
+Set `STROZZ_LIVE_SIMULCAST_LOGIN` to an active Twitch simulcaster to also check
+that the session delivers both a YouTube viewer count and YouTube chat messages.
 
 Twitch broadcast endings use the existing anonymous Hermes
 `video-playback-by-id` subscription: `stream-down` confirms an ending and

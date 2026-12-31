@@ -12,6 +12,21 @@ final class CreatorLiveSessionTests: XCTestCase {
   private let kick = PlatformLiveTarget(platform: .kick, channel: "creator-kick")
   private let youtube = PlatformLiveTarget(platform: .youtube, channel: "@creator-video")
 
+  func testOptInLiveSimulcastDeliversYouTubeViewersAndMessages() async throws {
+    guard let login = ProcessInfo.processInfo.environment["STROZZ_LIVE_SIMULCAST_LOGIN"], !login.isEmpty else {
+      throw XCTSkip("Provide a live Twitch login simulcasting with active YouTube chat.")
+    }
+    let session = CreatorLiveSession(defaults: nil)
+    defer { session.stop() }
+    session.start(.init(platform: .twitch, channel: login))
+    for _ in 0..<30 {
+      if session.chat.messages.contains(where: { $0.source == .youtube }),
+        session.viewerCounts.contains(where: { $0.platform == .youtube }) { return }
+      try await Task.sleep(for: .seconds(1))
+    }
+    XCTFail("Missing YouTube viewers or messages: \(session.chat.youtubeStatusMessage ?? "no linked channel")")
+  }
+
   func testAutomaticChatFallsBackOnlyWhenCatalogChannelIsNotLive() async throws {
     for initial in [nil, "@offline", "@live"] as [String?] {
       var attempts = 0

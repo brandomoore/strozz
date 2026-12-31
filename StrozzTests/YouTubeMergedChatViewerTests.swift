@@ -54,6 +54,8 @@ final class YouTubeMergedChatViewerTests: XCTestCase {
     // His Twitch profile points to the uploads channel, not the simulcast.
     XCTAssertEqual(CreatorSourceResolver.uniqueKey(for: "UCLldJScHWCtsFlfanYXS8nQ", in: updated, youtube: true),
       "stableronaldo")
+    XCTAssertEqual(CreatorSourceResolver.uniqueKey(for: "UCs3l6DsCu9ZOXkJkvskEsrQ", in: updated, youtube: true),
+      "nadeshot")
     XCTAssertNil(updated["unverified"])
   }
 

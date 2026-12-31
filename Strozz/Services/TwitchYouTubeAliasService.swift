@@ -143,16 +143,24 @@ final class TwitchYouTubeAliasService {
   }
 
   private func refreshCatalog() async {
+    let defaults = UserDefaults.standard
     if !loadedLocal {
       let cached = await Self.localAliases()
       guard !Task.isCancelled else { return }
-      if !loadedLocal { aliases = cached; loadedLocal = true }
+      if let cached {
+        aliases = cached
+      } else {
+        // tvOS can evict the file independently of its HTTP validators.
+        defaults.removeObject(forKey: Self.lastFetchDefaultsKey)
+        defaults.removeObject(forKey: Self.etagDefaultsKey)
+      }
+      loadedLocal = true
     }
-    let defaults = UserDefaults.standard
     guard needsDownload else { return }
 
     var request = URLRequest(url: Self.remoteURL)
     request.timeoutInterval = 12
+    request.cachePolicy = .reloadIgnoringLocalCacheData
     if let etag = defaults.string(forKey: Self.etagDefaultsKey) {
       request.setValue(etag, forHTTPHeaderField: "If-None-Match")
     }
@@ -161,13 +169,14 @@ final class TwitchYouTubeAliasService {
       let http = response as? HTTPURLResponse
     else { return }
 
-    defaults.set(Date(), forKey: Self.lastFetchDefaultsKey)
-
-    guard http.statusCode == 200 else { return }  // 304 -> keep current table
-    guard let decoded = await Self.cache(data), !Task.isCancelled else { return }
-    if let etag = http.value(forHTTPHeaderField: "ETag") {
-      defaults.set(etag, forKey: Self.etagDefaultsKey)
+    if http.statusCode == 304 {
+      defaults.set(Date(), forKey: Self.lastFetchDefaultsKey)
+      return
     }
+    guard http.statusCode == 200 else { return }
+    guard let decoded = await Self.cache(data), !Task.isCancelled else { return }
+    defaults.set(Date(), forKey: Self.lastFetchDefaultsKey)
+    defaults.set(http.value(forHTTPHeaderField: "ETag"), forKey: Self.etagDefaultsKey)
     aliases = decoded
   }
 
@@ -177,9 +186,9 @@ final class TwitchYouTubeAliasService {
     let map: [String: String]
   }
 
-  private nonisolated static func localAliases() async -> [String: String] {
-    guard let url = cacheURL, let data = try? Data(contentsOf: url) else { return bundled }
-    return aliases(includingDownload: data) ?? bundled
+  private nonisolated static func localAliases() async -> [String: String]? {
+    guard let data = try? Data(contentsOf: cacheURL) else { return nil }
+    return aliases(includingDownload: data)
   }
 
   nonisolated static func aliases(includingDownload data: Data) -> [String: String]? {
@@ -252,17 +261,17 @@ final class TwitchYouTubeAliasService {
     }
   }
 
-  private nonisolated static var cacheURL: URL? {
-    guard
-      let dir = try? FileManager.default.url(
-        for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    else { return nil }
-    return dir.appendingPathComponent(cacheFileName)
+  private nonisolated static var cacheURL: URL {
+    URL.cachesDirectory.appendingPathComponent(cacheFileName)
   }
 
   private nonisolated static func cache(_ data: Data) async -> [String: String]? {
     guard let decoded = aliases(includingDownload: data), !Task.isCancelled else { return nil }
-    if let url = cacheURL { try? data.write(to: url, options: .atomic) }
+    do { try data.write(to: cacheURL, options: .atomic) }
+    catch {
+      Logger(subsystem: "com.thatcube.Strozz", category: "youtube-aliases")
+        .warning("Alias cache write failed: \((error as NSError).code)")
+    }
     return decoded
   }
 }
