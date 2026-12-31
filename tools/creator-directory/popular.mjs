@@ -158,13 +158,15 @@ export async function collect(previous, now, sources = { twitch, kick, youtube, 
 }
 
 // A ranking selects what to check, not whose chat to attach.
-export function prioritize(directory, popular) {
+export function prioritize(directory, popular, verifiedSeed = {}) {
   const handles = new Map(popular.handles.map(row => [row.handle, row.id]));
   const rows = new Map(directory.youtube.map(row => [row.login, { ...row, ids: [...row.ids] }]));
   const owners = new Map();
   for (const row of rows.values()) for (const id of row.ids) owners.set(id, row.login);
   const claims = new Map();
-  for (const profile of popular.profiles) {
+  // A previous audit supplies candidates for rechecking, not a new verification date.
+  const audited = Object.entries(verifiedSeed).map(([login, entry]) => ({ login, youtube: [entry.id] }));
+  for (const profile of [...popular.profiles, ...audited]) {
     for (const target of profile.youtube) {
       const id = handles.get(target) ?? target;
       if (!channelID.test(id) || owners.has(id)) continue;

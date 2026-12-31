@@ -214,21 +214,21 @@ async function main() {
   const weekly = process.env.CREATOR_DIRECTORY_INPUT
     ? await read(process.env.CREATOR_DIRECTORY_INPUT) : { youtube: [] };
   const previous = process.env.DISCOVERY_INPUT ? await read(process.env.DISCOVERY_INPUT) : {};
+  const seed = await read("tools/creator-directory/verified-seed.json");
   if (!previous.popular) {
-    const seed = await read("tools/creator-directory/verified-seed.json");
     previous.confirmed = { ...seed, ...previous.confirmed };
   }
   if (process.env.CREATOR_DIRECTORY_INPUT && !weekly.youtube.length) throw new Error("Empty creator directory");
   const now = Date.now();
   const popular = await collect(previous.popular ?? await read("tools/creator-directory/profile-seed.json"), now);
-  const directory = prioritize(weekly, popular);
+  const directory = prioritize(weekly, popular, seed);
   const backfill = process.env.CREATOR_BACKFILL === "true";
   const { snapshot, aliases, state, requests } = await generate(catalog, directory, previous, now, api, backfill,
     process.env.BACKFILL_THROUGH);
   state.popular = popular;
   console.log(`${popular.profiles.length} recent Twitch profiles, ${directory.priority.length} ranked candidates`);
-  const seed = await read("Strozz/Resources/KickAliases.json");
-  const kick = kickAliases(seed.map, directory, state);
+  const kickSeed = await read("Strozz/Resources/KickAliases.json");
+  const kick = kickAliases(kickSeed.map, directory, state);
   await writeFile(process.env.KICK_ALIASES_OUTPUT ?? "kick-aliases.json",
     JSON.stringify({ version: 1, generatedAt: snapshot.generatedAt, source: "creator-directory", map: kick }));
   await writeFile(process.env.YOUTUBE_LIVE_OUTPUT ?? "youtube-live.json", JSON.stringify(snapshot));

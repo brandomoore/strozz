@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { generate, kickAliases } from "./generate.mjs";
 
@@ -7,6 +8,45 @@ const date = ms => new Date(now - ms).toISOString();
 const channel = n => `UC${String(n).padStart(22, "0")}`;
 const curated = { channels: [{ twitchLogin: "manual", youtubeChannelId: channel(0) }] };
 const candidate = (login, n, kick = null) => ({ login, ids: [channel(n)], kick });
+
+test("shipped creator links have unique owners and leave room for discovery", async () => {
+  const read = async path => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
+  const catalog = await read("./channels.json");
+  const verified = await read("../creator-directory/verified-seed.json");
+  const kick = await read("../../Strozz/Resources/KickAliases.json");
+  const owners = new Map();
+  function claim(login, id) {
+    assert.match(login, /^[a-z0-9_]{1,25}$/);
+    assert.match(id, /^UC[\w-]{22}$/);
+    assert.ok(!owners.has(id), `${id} claimed by ${owners.get(id)} and ${login}`);
+    owners.set(id, login);
+  }
+  const handles = new Map();
+  for (const row of catalog.channels) {
+    if (row.youtubeChannelId) {
+      claim(row.twitchLogin, row.youtubeChannelId);
+    } else {
+      const handle = row.youtubeHandle.replace(/^@/, "").toLowerCase();
+      assert.ok(handle && !handles.has(handle));
+      handles.set(handle, channel(1000 + handles.size));
+      claim(row.twitchLogin, handles.get(handle));
+    }
+  }
+  for (const [login, entry] of Object.entries(verified)) claim(login, entry.id);
+  assert.equal(new Set(owners.values()).size, owners.size);
+  assert.equal(new Set(Object.values(kick.map)).size, Object.keys(kick.map).length);
+  for (const [login, slug] of Object.entries(kick.map)) {
+    assert.match(login, /^[a-z0-9_]{1,25}$/);
+    assert.match(slug, /^[a-z0-9][a-z0-9_-]{0,99}$/);
+  }
+  const youtube = [candidate("ranked", 1), candidate("rotation", 2)];
+  const load = mockAPI([live(1, "twitch.tv/ranked"), live(2, "twitch.tv/rotation")]);
+  const result = await generate(catalog, { youtube, priority: ["ranked"] }, {}, now,
+    (path, params) => params.forHandle ? [{ id: handles.get(params.forHandle.toLowerCase()) }] : load(path, params));
+  assert.equal(result.aliases.map.ranked, channel(1));
+  assert.equal(result.aliases.map.rotation, channel(2));
+  assert.ok(result.requests <= 160);
+});
 
 function mockAPI(videos, profiles = {}) {
   return async (path, params) => {

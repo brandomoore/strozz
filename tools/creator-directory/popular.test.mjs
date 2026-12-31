@@ -5,6 +5,19 @@ import { collect, prioritize, socials } from "./popular.mjs";
 const id = n => `UC${String(n).padStart(22, "0")}`;
 const now = Date.parse("2026-12-24T00:00:00Z");
 
+test("audit candidates survive ranking churn without taking another creator's channel", () => {
+  const directory = { youtube: [{ login: "owner", ids: [id(1)] }] };
+  const popular = { profiles: [{ login: "other", youtube: [id(2)] }], handles: [] };
+  const result = prioritize(directory, popular, {
+    wrong: { id: id(1) }, conflict: { id: id(2) }, creator: { id: id(3) },
+  });
+  assert.deepEqual(result.youtube, [
+    { login: "creator", ids: [id(3)], kick: null },
+    { login: "owner", ids: [id(1)] },
+  ]);
+  assert.deepEqual(result.priority, []);
+});
+
 test("public profile URLs must be direct, unique and on the right provider", () => {
   assert.deepEqual(socials(["https://www.kick.com/Other-Name/", "https://youtube.com/@Creator/live",
     "https://kick.com.invalid/other", "https://kick.com/browse", "https://invalid@kick.com/fake"]),

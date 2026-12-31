@@ -78,9 +78,20 @@ including retries. This replaces, rather than supplements, that run's normal
 batch. A preview produces the same artifacts but does not update `data`.
 Backfill starts at the beginning regardless of the rotation cursor. Set
 `through` to stop after a specific Twitch login. Unchecked entries retain
-their existing expiry. `verified-seed.json` contains only the `confirmed`
-object from the initial verification preview. It bootstraps the first rolling
-state and is subject to the same ownership and 30-day expiry checks.
+their existing expiry. `verified-seed.json` contains timestamped broadcast
+evidence from verification previews and manual audits. It bootstraps the first
+rolling state. Later runs keep those IDs in the candidate rotation even when
+the creator drops out of the rankings. This never renews a verification or
+restores a rejected alias without fresh evidence.
+
+For a ranked audit, record the ranking window and check each Twitch profile's
+social links and panels. Resolve YouTube links to canonical channel IDs and
+check the Live tab, not just uploads. Compare the broadcast owner and Twitch
+backlink or matching Twitch archives. Keep secondary feeds, shared channels
+and unresolved matches separate. For Kick, require a creator-published link
+or a verified profile corroborated by another shared account. A matching
+name or badge alone is insufficient. Record unavailable lookups separately
+from channels with no recent broadcasts.
 
 For a wider local profile seed, add `--wide` to the command above. It samples
 30 streams in each of the top 30 Twitch categories, resolves up to 350 handles
