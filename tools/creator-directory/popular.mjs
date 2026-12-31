@@ -109,6 +109,15 @@ async function resolveHandle(handle) {
   return html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]{22})"/)?.[1];
 }
 
+export function withProfileSeed(previous, seed) {
+  if (!previous) return seed;
+  const profiles = new Map((previous.profiles ?? []).map(row => [row.login, row]));
+  for (const row of seed.profiles) {
+    if (!profiles.has(row.login) || profiles.get(row.login).at < row.at) profiles.set(row.login, row);
+  }
+  return { ...previous, profiles: [...profiles.values()] };
+}
+
 export async function collect(previous, now, sources = { twitch, kick, youtube, resolveHandle, kickYouTube }, wide = false) {
   const result = {};
   await Promise.all(["twitch", "kick", "youtube"].map(async name => {
@@ -158,7 +167,7 @@ export async function collect(previous, now, sources = { twitch, kick, youtube, 
 }
 
 // A ranking selects what to check, not whose chat to attach.
-export function prioritize(directory, popular, verifiedSeed = {}) {
+export function prioritize(directory, popular, verifiedSeed = {}, curated = []) {
   const handles = new Map(popular.handles.map(row => [row.handle, row.id]));
   const rows = new Map(directory.youtube.map(row => [row.login, { ...row, ids: [...row.ids] }]));
   const owners = new Map();
@@ -194,11 +203,13 @@ export function prioritize(directory, popular, verifiedSeed = {}) {
     }
   }
   const priority = new Set();
+  const rotating = new Map(curated.filter(row => row.rotate).map(row => [row.youtubeChannelId, row.twitchLogin]));
+  const rankedLogins = new Set([...rows.keys(), ...rotating.values()]);
   const lists = [popular.twitch?.rows.map(row => row.login) ?? [],
     popular.kick?.rows.map(slug => kickOwners.get(slug)?.values().next().value ?? slug) ?? [],
-    popular.youtube?.rows.map(id => owners.get(id)) ?? []];
+    popular.youtube?.rows.map(id => rotating.get(id) ?? owners.get(id)) ?? []];
   for (let i = 0; i < Math.max(...lists.map(list => list.length)); i++) {
-    for (const list of lists) if (rows.has(list[i])) priority.add(list[i]);
+    for (const list of lists) if (rankedLogins.has(list[i])) priority.add(list[i]);
   }
   return { youtube: [...rows.values()].sort((a, b) => a.login < b.login ? -1 : 1), priority: [...priority], direct };
 }

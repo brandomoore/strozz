@@ -155,6 +155,23 @@ test("popular creators jump the cursor without starving rotation or promoting an
   assert.ok(second.requests <= 160);
 });
 
+test("rotating curated links stay reserved and published even between live checks", async () => {
+  const catalog = { channels: [...curated.channels,
+    { twitchLogin: "zulu", youtubeChannelId: channel(200), rotate: true }] };
+  const youtube = Array.from({ length: 119 }, (_, i) => candidate(`a${1000 + i}`, i + 1));
+  youtube.push(candidate("impostor", 200), candidate("zulu", 201));
+  const load = mockAPI([live(200), live(201, "twitch.tv/zulu")]);
+  const first = await generate(catalog, { youtube }, {}, now, load);
+  assert.equal(first.aliases.map.zulu, channel(200));
+  assert.equal(first.snapshot.streams[channel(200)], undefined);
+  const next = await generate(catalog, { youtube }, first.state, now, load);
+  assert.equal(next.snapshot.streams[channel(200)].videoId, "video200");
+  assert.equal(next.state.confirmed.zulu, undefined);
+  const ranked = await generate(catalog, { youtube, priority: ["zulu"] }, {}, now, load);
+  assert.equal(ranked.snapshot.streams[channel(200)].videoId, "video200");
+  assert.equal(ranked.aliases.map.impostor, undefined);
+});
+
 test("manual backfill covers the full directory once and carries verified links into normal rotation", async () => {
   const youtube = Array.from({ length: 3900 }, (_, i) => candidate(`user${10000 + i}`, i + 1));
   const directory = { youtube, priority: ["user10000", "user10002"] };

@@ -45,18 +45,22 @@ streams and YouTube's public Live page. It retains public Twitch profile links
 for 30 days and resolves up to 24 YouTube handles per run. A failed ranking
 can reuse yesterday's sample for up to 24 hours. Rankings are not proof.
 
-Some hosted runs receive rankings but no profile links. Bootstrap the first run
-with `profile-seed.json`, a sample of public links only, subject to the same
-expiry and verification rules. Later runs use the rolling discovery state.
+Some hosted runs receive rankings but no profile links. `profile-seed.json`
+contains public links, including reciprocal channel IDs found during audits.
+Each run takes the newer profile per login from the seed and rolling state.
+The original timestamps, expiry and broadcast verification rules still apply.
 To regenerate the seed from a current weekly directory:
 
 ```sh
 CREATOR_DIRECTORY_INPUT=creator-directory.json POPULAR_OUTPUT=tools/creator-directory/profile-seed.json node tools/creator-directory/popular.mjs
 ```
 
-`generate.mjs` checks the curated catalog first, then spends up to two thirds
+`generate.mjs` checks pinned channels first, then spends up to two thirds
 of the remaining slots on ranked candidates, interleaving all three providers.
 The remaining slots rotate through whole creators, up to 120 channels total.
+Curated rows marked `"rotate": true` share the ranked and rotating slots
+instead of occupying a slot every run. Their IDs remain reserved and their
+aliases stay published even when their live status isn't checked.
 It uses `channels.list` for profiles,
 `playlistItems.list` for five recent uploads per channel, and `videos.list`
 in batches of 50. A candidate needs its own live or recently ended broadcast
@@ -89,8 +93,9 @@ social links and panels. Resolve YouTube links to canonical channel IDs and
 check the Live tab, not just uploads. Compare the broadcast owner and Twitch
 backlink or matching Twitch archives. Keep secondary feeds, shared channels
 and unresolved matches separate. For Kick, require a creator-published link
-or a verified profile corroborated by another shared account. A matching
-name or badge alone is insufficient. Record unavailable lookups separately
+or corroborate the account with shared social links or matching broadcast
+titles and start times. A matching name or badge alone is insufficient.
+Record unavailable lookups separately
 from channels with no recent broadcasts.
 
 For a wider local profile seed, add `--wide` to the command above. It samples

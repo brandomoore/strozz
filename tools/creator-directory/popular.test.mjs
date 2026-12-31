@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collect, prioritize, socials } from "./popular.mjs";
+import { collect, prioritize, socials, withProfileSeed } from "./popular.mjs";
 
 const id = n => `UC${String(n).padStart(22, "0")}`;
 const now = Date.parse("2026-12-24T00:00:00Z");
+
+test("a later audit reaches an existing rotation without replacing fresher links or renewing old ones", async () => {
+  const row = (login, n, at) => ({ login, youtube: [id(n)], at });
+  const previous = { profiles: [row("newer", 1, now), row("older", 2, now - 10)], handles: [] };
+  const seed = { profiles: [row("newer", 3, now - 1), row("older", 4, now), row("added", 5, now), row("expired", 6, 0)] };
+  const popular = await collect(withProfileSeed(previous, seed), now, {
+    twitch: async () => [{ login: "live", youtube: [id(7)] }],
+    kick: async () => ["other"], youtube: async () => [id(7)],
+  });
+  assert.deepEqual(popular.profiles.map(r => r.youtube[0]), [id(1), id(4), id(5), id(7)]);
+  assert.equal(popular.profiles[0].at, now);
+});
 
 test("audit candidates survive ranking churn without taking another creator's channel", () => {
   const directory = { youtube: [{ login: "owner", ids: [id(1)] }] };
@@ -16,6 +28,14 @@ test("audit candidates survive ranking churn without taking another creator's ch
     { login: "owner", ids: [id(1)] },
   ]);
   assert.deepEqual(result.priority, []);
+});
+
+test("ranked rotating channels need no directory entry or inferred ownership", () => {
+  const popular = { profiles: [], handles: [], youtube: { rows: [id(1)] }, twitch: { rows: [{ login: "second" }] } };
+  const catalog = ["first", "second"].map((twitchLogin, i) => ({ twitchLogin, youtubeChannelId: id(i + 1), rotate: true }));
+  const result = prioritize({ youtube: [] }, popular, {}, catalog);
+  assert.deepEqual(result.priority, ["second", "first"]);
+  assert.deepEqual(result.youtube, []);
 });
 
 test("public profile URLs must be direct, unique and on the right provider", () => {
