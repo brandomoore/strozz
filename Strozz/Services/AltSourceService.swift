@@ -81,10 +81,11 @@ enum AltSourceService {
   // MARK: - Video resolution
 
   static func resolveLiveVideoID(from input: String) async throws -> String {
-    try await resolveLiveBroadcast(from: input).id
+    try await resolveLiveBroadcast(from: input, forPlayback: true).id
   }
 
-  static func resolveLiveBroadcast(from input: String, requiringTwitch login: String? = nil) async throws -> (id: String, viewers: Int?) {
+  static func resolveLiveBroadcast(from input: String, requiringTwitch login: String? = nil,
+                                   forPlayback: Bool = false) async throws -> (id: String, viewers: Int?) {
     let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
     if login == nil, let direct = extractVideoID(from: trimmed) { return (direct, nil) }
 
@@ -103,15 +104,26 @@ enum AltSourceService {
     try Task.checkCancellation()
     let html = String(decoding: data, as: UTF8.self)
     let channel = CreatorSourceResolver.youtubeTarget(lookup.absoluteString)
-    let id = try liveVideoID(in: html, finalURL: response.url, expectedChannel: channel, requiringTwitch: login)
-    return (id, channel == nil ? nil : YouTubeConcurrentViewersService.liveViewerCount(in: html))
+    return try liveBroadcast(in: html, finalURL: response.url, expectedChannel: channel,
+      requiringTwitch: login, forPlayback: forPlayback)
   }
 
   static func liveVideoID(in html: String, finalURL: URL?, expectedChannel: String? = nil,
                           requiringTwitch login: String? = nil) throws -> String {
+    try liveBroadcast(in: html, finalURL: finalURL, expectedChannel: expectedChannel,
+      requiringTwitch: login, forPlayback: true).id
+  }
+
+  static func liveBroadcast(in html: String, finalURL: URL?, expectedChannel: String?,
+                            requiringTwitch login: String? = nil, forPlayback: Bool = false) throws -> (id: String, viewers: Int?) {
     let redirect = finalURL.flatMap { extractVideoID(from: $0.absoluteString) }
-    if login == nil, expectedChannel == nil, let redirect { return redirect }
+    if login == nil, expectedChannel == nil, let redirect { return (redirect, nil) }
     let response = try initialPlayerResponse(in: html)
+    if !forPlayback, login == nil, let expectedChannel, expectedChannel.hasPrefix("UC"),
+      response.playabilityStatus?.status == "LOGIN_REQUIRED", response.videoDetails == nil,
+      response.microformat?.playerMicroformatRenderer?.liveBroadcastDetails == nil {
+      return try publicLiveBroadcast(in: html, channel: expectedChannel, redirect: redirect)
+    }
     guard response.isLiveNow,
       let id = response.videoDetails?.videoId,
       id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil
@@ -130,13 +142,45 @@ enum AltSourceService {
         throw ResolutionError.videoMismatch
       }
     }
-    return id
+    return (id, expectedChannel == nil ? nil : YouTubeConcurrentViewersService.liveViewerCount(in: html))
+  }
+
+  // A signed-out player can omit video details while the public watch page
+  // still identifies the live broadcast. Never use this as playback evidence.
+  private static func publicLiveBroadcast(in html: String, channel: String, redirect: String?) throws -> (id: String, viewers: Int?) {
+    let data = try initialJSON(in: html, variable: "ytInitialData")
+    typealias Object = [String: Any]
+    let page = try JSONSerialization.jsonObject(with: data) as? Object
+    let endpoint = page?["currentVideoEndpoint"] as? Object
+    let watch = endpoint?["watchEndpoint"] as? Object
+    let contents = page?["contents"] as? Object
+    let next = contents?["twoColumnWatchNextResults"] as? Object
+    let results = next?["results"] as? Object
+    let primary = results?["results"] as? Object
+    guard let id = watch?["videoId"] as? String, id.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil,
+      let rows = primary?["contents"] as? [Object] else { throw ResolutionError.noLiveVideo }
+    let info = rows.compactMap { $0["videoPrimaryInfoRenderer"] as? Object }
+    let details = rows.compactMap { $0["videoSecondaryInfoRenderer"] as? Object }
+    guard info.count == 1, details.count == 1,
+      let count = info[0]["viewCount"] as? Object,
+      let renderer = count["videoViewCountRenderer"] as? Object,
+      renderer["isLive"] as? Bool == true else { throw ResolutionError.noLiveVideo }
+    guard let owner = details[0]["owner"] as? Object,
+      let videoOwner = owner["videoOwnerRenderer"] as? Object,
+      let navigation = videoOwner["navigationEndpoint"] as? Object,
+      let browse = navigation["browseEndpoint"] as? Object,
+      browse["browseId"] as? String == channel else { throw ResolutionError.videoMismatch }
+    if let redirect, redirect != id { throw ResolutionError.videoMismatch }
+    return (id, (renderer["originalViewCount"] as? String).flatMap(Int.init))
   }
 
   private static func initialPlayerResponse(in html: String) throws -> PlayerResponse {
+    try JSONDecoder().decode(PlayerResponse.self, from: initialJSON(in: html, variable: "ytInitialPlayerResponse"))
+  }
+
+  private static func initialJSON(in html: String, variable: String) throws -> Data {
     guard let assignment = html.range(
-      of: #"(?:\bytInitialPlayerResponse|window\["ytInitialPlayerResponse"\])\s*=\s*\{"#,
-      options: .regularExpression
+      of: #"(?:\b\#(variable)|window\["\#(variable)"\])\s*=\s*\{"#, options: .regularExpression
     ) else { throw ResolutionError.noLiveVideo }
     let start = html.index(before: assignment.upperBound)
     var depth = 0
@@ -161,8 +205,7 @@ enum AltSourceService {
       } else if character == "}" {
         depth -= 1
         if depth == 0 {
-          return try JSONDecoder().decode(
-            PlayerResponse.self, from: Data(html[start...index].utf8))
+          return Data(html[start...index].utf8)
         }
       }
     }

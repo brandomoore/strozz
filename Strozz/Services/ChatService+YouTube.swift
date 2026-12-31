@@ -67,7 +67,7 @@ extension ChatService {
           continuationToken = bootstrap.continuation
           apiKey = bootstrap.apiKey
           clientVersion = bootstrap.clientVersion
-          youtubeConcurrentViewers = bootstrap.concurrentViewers
+          if let viewers = bootstrap.concurrentViewers { youtubeConcurrentViewers = viewers }
           youtubeStatusMessage = "YouTube chat connected."
         }
 
@@ -115,7 +115,10 @@ extension ChatService {
     }
     // A channel page can contain unrelated recommendations when offline.
     if let channel = CreatorSourceResolver.youtubeTarget(input) {
-      return try? await AltSourceService.resolveLiveVideoID(from: channel)
+      let broadcast = try? await AltSourceService.resolveLiveBroadcast(from: channel)
+      guard !Task.isCancelled else { return nil }
+      youtubeConcurrentViewers = broadcast?.viewers
+      return broadcast?.id
     }
 
     guard let liveURL = Self.makeYouTubeLiveLookupURL(from: input) else {

@@ -5,6 +5,28 @@ import XCTest
 final class AltSourceServiceTests: XCTestCase {
   private let liveID = "abcdefghijk"
 
+  func testPublicLiveMetadataForChatDoesNotAuthorizePlaybackOrDiscovery() throws {
+    let html = """
+      var ytInitialPlayerResponse = {"playabilityStatus":{"status":"LOGIN_REQUIRED"}};
+      var ytInitialData = {
+        "currentVideoEndpoint":{"watchEndpoint":{"videoId":"abcdefghijk"}},
+        "contents":{"twoColumnWatchNextResults":{"results":{"results":{"contents":[
+          {"videoPrimaryInfoRenderer":{"viewCount":{"videoViewCountRenderer":{"isLive":true,"originalViewCount":"1687"}}}},
+          {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"navigationEndpoint":{"browseEndpoint":{"browseId":"UCowner"}}}}}}
+        ]}}}}};
+      """
+    let broadcast = try AltSourceService.liveBroadcast(in: html, finalURL: nil, expectedChannel: "UCowner")
+    XCTAssertEqual(broadcast.id, liveID)
+    XCTAssertEqual(broadcast.viewers, 1687)
+    XCTAssertThrowsError(try AltSourceService.liveVideoID(in: html, finalURL: nil, expectedChannel: "UCowner"))
+    XCTAssertThrowsError(try AltSourceService.liveBroadcast(in: html, finalURL: nil, expectedChannel: "UCowner", requiringTwitch: "owner"))
+    XCTAssertThrowsError(try AltSourceService.liveBroadcast(in: html, finalURL: nil, expectedChannel: "UCother"))
+    XCTAssertThrowsError(try AltSourceService.liveBroadcast(in: html,
+      finalURL: URL(string: "https://www.youtube.com/watch?v=abcdefghijz"), expectedChannel: "UCowner"))
+    XCTAssertThrowsError(try AltSourceService.liveBroadcast(in: html.replacingOccurrences(of: "true", with: "false"),
+      finalURL: nil, expectedChannel: "UCowner"))
+  }
+
   private func playerResponse(
     videoID: String = "abcdefghijk",
     details: [String: Any] = ["isLive": true],
