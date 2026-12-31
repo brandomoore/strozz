@@ -1,16 +1,46 @@
 import AVFoundation
 import Foundation
 
-extension PlayerView {
-  func cancelNativeStartup() {
-    model.nativeStartupTask?.cancel()
-    model.nativeStartupTask = nil
-    model.nativeStartupItem?.cancelPendingSeeks()
-    model.nativeStartupItem = nil
+struct NativeStartupBuffer {
+  private var drained: (clock: Double, edge: Double, uptime: Double)?
+  private var progress = LivePlaybackStartup.Progress()
+
+  mutating func ready(clock: Double, buffer: Double?, playing: Bool, uptime: Double) -> Bool {
+    // A short first range can drain before the next part arrives. Prefer a
+    // second of headroom, but allow advancing streams with sparse range reports.
+    let advancing = progress.observe(clock: clock, isPlaying: playing, now: uptime)
+    return playing && ((buffer ?? 0) >= 1 || (advancing && (buffer ?? 1) >= 0.25))
   }
 
-  /// Position the new native item before showing video. This is not a drift
-  /// correction: once presented, the same item catches up only by held rate.
+  mutating func needsRealignment(clock: Double, edge: Double?, buffer: Double?,
+                                 waiting: Bool, uptime: Double) -> Bool {
+    guard waiting, let edge, clock.isFinite, edge.isFinite, let buffer,
+      buffer >= 0, buffer < 0.25 else {
+      drained = nil
+      return false
+    }
+    guard let drained, abs(clock - drained.clock) < 0.05, edge >= drained.edge else {
+      self.drained = (clock, edge, uptime)
+      return false
+    }
+    return uptime - drained.uptime >= 1.5 && edge - drained.edge >= 1.5
+  }
+}
+
+extension PlayerModel {
+  func cancelNativeStartup() {
+    nativeStartupTask?.cancel()
+    nativeStartupTask = nil
+    nativeStartupItem?.cancelPendingSeeks()
+    nativeStartupItem = nil
+  }
+}
+
+extension PlayerView {
+  func cancelNativeStartup() { model.cancelNativeStartup() }
+
+  /// Position the new native item before showing video. Only a drained,
+  /// stationary startup can re-align; ordinary drift still uses held rate.
   func startNativePlaybackAtLiveEdge() {
     guard model.nativeStartupTask == nil, let item = player.currentItem,
       model.isUsingNativeHLS, !model.nativeStartupComplete, shouldPlayAltSource else { return }
@@ -23,7 +53,7 @@ extension PlayerView {
     player.play()
     model.nativeStartupTask = Task { @MainActor in
       defer {
-        if model.nativeStartupItem === item {
+        if !Task.isCancelled, model.nativeStartupItem === item {
           model.nativeStartupItem = nil
           model.nativeStartupTask = nil
         }
@@ -50,36 +80,72 @@ extension PlayerView {
       if let sourceBuffer {
         item.preferredForwardBufferDuration = max(activeLivePlaybackPolicy.preferredForwardBufferDuration, sourceBuffer)
       }
+      item.automaticallyPreservesTimeOffsetFromLive = false
       if player.timeControlStatus == .playing, let target, let displayed = item.currentDate(),
         target.timeIntervalSince(displayed) <= NativeLiveCatchUp.startupToleranceSeconds {
-        item.automaticallyPreservesTimeOffsetFromLive = false
-        model.nativeStartupComplete = true
         recordPlaybackEvent("native_startup_already_live")
-        model.revealPlaybackIfStarted()
-        return
+      } else {
+        let offset = item.recommendedTimeOffsetFromLive
+        if offset.seconds.isFinite, offset.seconds >= 0 { item.configuredTimeOffsetFromLive = offset }
+        recordPlaybackEvent("native_startup_alignment_started")
+        guard await alignNativeStartup(item, generation: generation, intent: intent) else { return }
+        recordPlaybackEvent("native_startup_alignment_completed")
       }
-      let offset = item.recommendedTimeOffsetFromLive
-      if offset.seconds.isFinite, offset.seconds >= 0 { item.configuredTimeOffsetFromLive = offset }
-      item.automaticallyPreservesTimeOffsetFromLive = false
-      recordPlaybackEvent("native_startup_alignment_started")
-      let timeout = Task { @MainActor in
-        do { try await Task.sleep(for: .seconds(5)) } catch { return }
-        guard model.nativeStartupItem === item else { return }
-        item.cancelPendingSeeks()
+      var startup = NativeStartupBuffer()
+      var realigned = false
+      let started = ProcessInfo.processInfo.systemUptime
+      while nativeStartupIsCurrent(item, generation: generation, intent: intent) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let buffer = bufferAheadSeconds(item)
+        let playing = player.timeControlStatus == .playing
+        let clock = item.currentTime().seconds
+        if !model.nativeStartupComplete,
+          player.isExternalPlaybackActive || startup.ready(clock: clock, buffer: buffer, playing: playing, uptime: now) {
+          model.nativeStartupComplete = true
+          if model.revealPlaybackIfStarted() {
+            recordPlaybackEvent("playback_presented", metrics: ["buffer_ahead_seconds": buffer ?? -1],
+              flags: ["startup_complete": model.startupProgress.hasStarted])
+          }
+        }
+        if item.status == .failed || ContinuousClock.now >= deadline {
+          if !model.nativeStartupComplete { recoverNativeHLS(.timeout) }
+          return
+        }
+        if model.nativeStartupComplete, realigned || now - started >= 6 { return }
+        if player.isExternalPlaybackActive || model.playbackTelemetry.isSeekPending { return }
+        if !realigned, now - started < 6,
+          startup.needsRealignment(clock: clock, edge: liveSeekableEdgeSeconds(item),
+            buffer: buffer, waiting: player.timeControlStatus == .waitingToPlayAtSpecifiedRate, uptime: now) {
+          realigned = true
+          startup = NativeStartupBuffer()
+          cancelNativeCatchUp(reason: "startup_buffer_realign")
+          recordPlaybackEvent("native_startup_buffer_realign", level: .warning,
+            metrics: ["buffer_ahead_seconds": buffer ?? -1])
+          guard await alignNativeStartup(item, generation: generation, intent: intent) else { return }
+          continue
+        }
+        do { try await Task.sleep(for: .milliseconds(model.nativeStartupComplete ? 200 : 50)) }
+        catch { return }
       }
-      let positioned = await item.seek(to: CMTime.positiveInfinity,
-                                      toleranceBefore: .zero, toleranceAfter: .zero)
-      timeout.cancel()
-      guard nativeStartupIsCurrent(item, generation: generation, intent: intent) else { return }
-      guard positioned else {
-        recoverNativeHLS(.timeout)
-        return
-      }
-      model.nativeStartupComplete = true
-      recordPlaybackEvent("native_startup_alignment_completed")
-      if player.timeControlStatus != .playing { player.play() }
-      model.revealPlaybackIfStarted()
     }
+  }
+
+  private func alignNativeStartup(_ item: AVPlayerItem, generation: UUID, intent: UUID) async -> Bool {
+    let timeout = Task { @MainActor in
+      do { try await Task.sleep(for: .seconds(5)) } catch { return }
+      guard model.nativeStartupItem === item else { return }
+      item.cancelPendingSeeks()
+    }
+    let positioned = await item.seek(to: CMTime.positiveInfinity,
+                                    toleranceBefore: .zero, toleranceAfter: .zero)
+    timeout.cancel()
+    guard nativeStartupIsCurrent(item, generation: generation, intent: intent) else { return false }
+    guard positioned else {
+      recoverNativeHLS(.timeout)
+      return false
+    }
+    if player.timeControlStatus != .playing { player.play() }
+    return true
   }
 
   func nativeStartupIsCurrent(_ item: AVPlayerItem, generation: UUID, intent: UUID) -> Bool {

@@ -345,7 +345,12 @@ iOS SDK. Provider availability and stream formats can change.
   `native_hls_resume_resolved` and `native_hls_resume_failed` distinguish attempts
   and elapsed resolution time without retaining requests or credentials.
   Native startup reuses the resolved master for the same URL, never a cached
-  media playlist. On TV, align once the item is ready and seekable; sustained
+  media playlist. On TV, align once the item is ready and seekable. Reveal
+  playback with a second buffered or sustained progress without a drained
+  buffer. During the first six seconds, a waiting clock with less than 250 ms
+  buffered can rejoin live once on the same item if the clock stays still for
+  1.5 seconds while the seekable edge advances at least 1.5 seconds
+  (`native_startup_buffer_realign`). This is not drift correction. Sustained
   clock progress still gates rate changes. For muted live timing, enable
   `STROZZ_TIME_LIVE_START=1` and `STROZZ_MUTE_PLAYBACK=1` in
   `NativeForegroundPlaybackLiveTests`. Pre-resolution only requests the

@@ -193,6 +193,28 @@ final class NativeLiveCatchUpIntegrationTests: XCTestCase {
     return (model, view, player, item)
   }
 
+  func testStartupDoesNotRevealADrainingFirstRange() {
+    var startup = NativeStartupBuffer()
+    XCTAssertFalse(startup.ready(clock: 27.3, buffer: 0.67, playing: true, uptime: 0))
+    XCTAssertFalse(startup.ready(clock: 27.88, buffer: 0.089, playing: true, uptime: 0.58))
+    XCTAssertFalse(startup.ready(clock: 27.88, buffer: 1.8, playing: false, uptime: 1))
+    XCTAssertTrue(startup.ready(clock: 27.88, buffer: 1.8, playing: true, uptime: 1.1))
+  }
+
+  func testStartupRealignsOnlyWhenDrainedClockStopsAndLiveEdgeAdvances() {
+    var startup = NativeStartupBuffer()
+    func sample(_ time: Double, _ edge: Double, clock: Double = 27.879, buffer: Double = 0.089) -> Bool {
+      startup.needsRealignment(clock: clock, edge: edge, buffer: buffer, waiting: true, uptime: time)
+    }
+    XCTAssertFalse(sample(0, 29.263))
+    XCTAssertFalse(sample(1, 31.262))
+    XCTAssertTrue(sample(2, 31.262))
+    XCTAssertFalse(sample(2.1, 31.262, buffer: 1.8))
+    XCTAssertFalse(sample(3, 32))
+    XCTAssertFalse(sample(5, 32))
+    XCTAssertFalse(sample(7, 34, clock: 29))
+  }
+
   func testNativeStartupPositionsOnceBeforeRevealingPlayback() async {
     let (model, view, player, _) = playingModel()
     let item = StartupTrackingItem(url: URL(fileURLWithPath: "/nonexistent-startup.m3u8"))
@@ -201,7 +223,9 @@ final class NativeLiveCatchUpIntegrationTests: XCTestCase {
     model.isLoading = true
     XCTAssertFalse(model.revealPlaybackIfStarted())
     view.startNativePlaybackAtLiveEdge()
-    await model.nativeStartupTask?.value
+    for _ in 0..<100 where !model.nativeStartupComplete {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
     XCTAssertTrue(model.nativeStartupComplete)
     XCTAssertEqual(item.seeks, 1)
     XCTAssertTrue(item.lastTarget.isPositiveInfinity)
@@ -209,7 +233,38 @@ final class NativeLiveCatchUpIntegrationTests: XCTestCase {
     XCTAssertEqual(player.rate, 1)
     view.startNativePlaybackAtLiveEdge()
     XCTAssertEqual(item.seeks, 1)
+    view.cancelNativeStartup()
     player.replaceCurrentItem(with: nil)
+  }
+
+  func testDrainedStartupRejoinsLiveOnTheOriginalItem() async throws {
+    let (model, view, player, _) = playingModel()
+    let item = StartupTrackingItem(url: URL(fileURLWithPath: "/nonexistent-drained.m3u8"))
+    player.replaceCurrentItem(with: item)
+    defer {
+      view.cancelNativeStartup()
+      player.replaceCurrentItem(with: nil)
+    }
+    model.nativeStartupComplete = false
+    model.isLoading = true
+    view.startNativePlaybackAtLiveEdge()
+    for _ in 0..<100 where !model.nativeStartupComplete {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertFalse(model.isLoading)
+    player.waitForBuffer()
+    item.setRanges(buffer: 0.089, edge: 30)
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertEqual(item.seeks, 1)
+    item.setRanges(buffer: 0.089, edge: 32)
+    for _ in 0..<30 where item.seeks < 2 {
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTAssertEqual(item.seeks, 2)
+    XCTAssertTrue(item.lastTarget.isPositiveInfinity)
+    XCTAssertTrue(player.currentItem === item)
+    XCTAssertEqual(player.timeControlStatus, .playing)
+    XCTAssertNil(model.nativeStartupTask)
   }
 
   func testItemReplacementClearsThePreviousTimestampMapping() {
@@ -411,18 +466,28 @@ private final class RateTrackingPlayer: AVPlayer, @unchecked Sendable {
 }
 
 private final class StartupTrackingItem: AVPlayerItem, @unchecked Sendable {
+  private nonisolated let ranges = OSAllocatedUnfairLock(initialState: (buffer: 1.5, edge: 30.0))
+  func setRanges(buffer: Double, edge: Double) {
+    ranges.withLock { $0 = (buffer, edge) }
+  }
   private nonisolated let state = OSAllocatedUnfairLock(
     initialState: (count: 0, target: CMTime.zero, configuredOffset: CMTime.invalid))
   var seeks: Int { state.withLock { $0.count } }
   var lastTarget: CMTime { state.withLock { $0.target } }
   override var status: AVPlayerItem.Status { .readyToPlay }
+  override func currentTime() -> CMTime { .zero }
+  override var loadedTimeRanges: [NSValue] {
+    [NSValue(timeRange: CMTimeRange(start: .zero,
+      duration: CMTime(seconds: ranges.withLock { $0.buffer }, preferredTimescale: 600)))]
+  }
   override var recommendedTimeOffsetFromLive: CMTime { CMTime(seconds: 1.5, preferredTimescale: 600) }
   override var configuredTimeOffsetFromLive: CMTime {
     get { state.withLock { $0.configuredOffset } }
     set { state.withLock { $0.configuredOffset = newValue } }
   }
   override var seekableTimeRanges: [NSValue] {
-    [NSValue(timeRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 30, preferredTimescale: 600)))]
+    [NSValue(timeRange: CMTimeRange(start: .zero,
+      duration: CMTime(seconds: ranges.withLock { $0.edge }, preferredTimescale: 600)))]
   }
   override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime,
                      completionHandler: (@Sendable (Bool) -> Void)? = nil) {

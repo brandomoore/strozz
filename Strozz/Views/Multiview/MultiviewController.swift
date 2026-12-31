@@ -138,7 +138,7 @@ final class MultiviewPane: Identifiable {
     model.audioTakeoverTask = nil
     model.isLoading = true
     model.nativeGeneration = UUID()
-    model.nativeStartupTask?.cancel()
+    model.cancelNativeStartup()
     model.nativeRefreshTask?.cancel()
     model.fallbackRestoreTask?.cancel()
     model.latencyTask?.cancel()
