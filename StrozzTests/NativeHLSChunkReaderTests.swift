@@ -350,6 +350,40 @@ final class NativeHLSChunkReaderTests: XCTestCase {
     XCTAssertEqual(server.requestCount, 2)
   }
 
+  func testNearCompletePrefetchCanRecoverWhenOnlyEndOfResponseIsMissing() async throws {
+    let server = try ChunkReaderServer()
+    let base = try await server.start()
+    let reader = NativeHLSChunkReader()
+    defer { reader.stop(); server.stop() }
+    var received = Data()
+    let expected = ChunkReaderServer.largeBody
+    let probe = TransferReportProbe()
+    try await reader.readSegment(URLRequest(url: base.appendingPathComponent("missing-end")),
+      incrementalCMAF: true, observeTransfer: { probe.append($0) }) { bytes, _ in received.append(bytes) }
+    XCTAssertEqual(received, expected)
+    XCTAssertEqual(server.requestCount, 2)
+    let replay = try XCTUnwrap(probe.values.last)
+    XCTAssertEqual(replay.attributes["stage"], "prefetch_replay")
+    XCTAssertEqual(replay.counters["verified_prefix_bytes"], expected.count)
+    XCTAssertEqual(replay.counters["resumed_bytes"], 0)
+  }
+
+  func testStalledPrefetchBeyondReplayLimitFailsWithoutRetry() async throws {
+    let server = try ChunkReaderServer()
+    let base = try await server.start()
+    let reader = NativeHLSChunkReader()
+    defer { reader.stop(); server.stop() }
+    var count = 0
+    do {
+      try await reader.readSegment(URLRequest(url: base.appendingPathComponent("oversized")),
+        incrementalCMAF: true) { bytes, _ in count += bytes.count }
+      XCTFail("Expected timeout beyond replay limit")
+    } catch let error as URLError where error.code == .timedOut {
+    }
+    XCTAssertEqual(count, 4 * 1024 * 1024 + 1)
+    XCTAssertEqual(server.requestCount, 1)
+  }
+
   func testStalledPrefetchRejectsChangedPrefixAndDoesNotRetryTwice() async throws {
     for path in ["changed", "hold"] {
       let server = try ChunkReaderServer()
@@ -575,12 +609,15 @@ private final class ChunkReaderServer: @unchecked Sendable {
       let path = text.split(separator: " ").dropFirst().first ?? ""
       let failed = path == "/failure"
       let partial = (path == "/resume" || path == "/changed") && self.requests == 1
-      let held = path == "/hold" || partial
-      var body = path == "/large" ? Self.largeBody : Data([1, 2, 3, 4])
+      let missingEnd = path == "/missing-end" && self.requests == 1
+      let held = path == "/hold" || partial || missingEnd || path == "/oversized"
+      var body = path == "/large" || path == "/missing-end" ? Self.largeBody : Data([1, 2, 3, 4])
+      if path == "/oversized" { body = Data(repeating: 1, count: 4 * 1024 * 1024 + 1) }
       if partial { body = Data([1, 2]) }
       else if path == "/changed" { body = Data([1, 9, 3, 4]) }
       let status = failed ? "503 Service Unavailable" : "200 OK"
-      var response = Data(("HTTP/1.1 \(status)\r\nContent-Length: \(held ? 1024 : body.count)\r\n"
+      let length = held ? body.count + 1024 : body.count
+      var response = Data(("HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\n"
         + "Content-Type: video/mp2t\r\nConnection: keep-alive\r\n\r\n").utf8)
       response.append(body)
       connection.send(content: response, completion: .contentProcessed { [weak self] error in

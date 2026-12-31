@@ -1078,16 +1078,16 @@ actor NativeHLSOrigin {
         }
         let deliveryStartedAt = ProcessInfo.processInfo.systemUptime
         #if DEBUG
-        let chunks = reader.stream(request(entry.url), observeMetrics: { [weak self] values in
+        let observeMetrics: @Sendable ([String: String]) -> Void = { [weak self] values in
           Task { await self?.recordConnection(values, index: index, sequence: entry.sequence) }
-        }, observeTransfer: transfer)
+        }
         let readStarted = Date()
         var readCompleted = false
         defer {
           recordRequest("/upstream/\(index)/\(entry.sequence)", started: readStarted, served: readCompleted)
         }
         #else
-        let chunks = reader.stream(request(entry.url), observeTransfer: transfer)
+        let observeMetrics: (@Sendable ([String: String]) -> Void)? = nil
         #endif
         sources[index]?.indexingPrefetch = entry.duration == nil
           || (!manifest.hasPrefetch && entry.sequence == manifest.entries.last?.sequence)
@@ -1117,22 +1117,22 @@ actor NativeHLSOrigin {
           }
         }
         operation = "media"
-        for try await chunk in chunks {
+        try await reader.readSegment(request(entry.url), incrementalCMAF: track != nil && entry.duration == nil,
+          observeMetrics: observeMetrics, observeTransfer: transfer) { bytes, receivedAt in
           let consumedAt = ProcessInfo.processInfo.systemUptime
           let processing = emitTrace.map { _ in NativeHLSChunkReader.ProcessingTiming() }
           var completed = false
           defer {
-            deliveryTiming.observe(bytes: chunk.data.count, receivedAt: chunk.receivedAtUptime,
+            deliveryTiming.observe(bytes: bytes.count, receivedAt: receivedAt,
               consumedAt: consumedAt, finishedAt: ProcessInfo.processInfo.systemUptime)
             let detail = processing?.finish(pipeline: "passthrough", stage: "index_chunk",
               completed: completed,
-              counters: ["rendition": index, "sequence": entry.sequence, "input_bytes": chunk.data.count])
-            reader.consumedChunk(chunk)
+              counters: ["rendition": index, "sequence": entry.sequence, "input_bytes": bytes.count])
             if let detail { emitTrace?(detail) }
           }
           try Task.checkCancellation()
           operation = "indexing"
-          buffer.append(chunk.data)
+          buffer.append(bytes)
           guard buffer.count < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
           while !buffer.isEmpty {
             if track == nil {

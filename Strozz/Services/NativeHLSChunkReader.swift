@@ -210,6 +210,7 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
 
   func readSegment(_ request: URLRequest, incrementalCMAF: Bool,
                    isolation: isolated (any Actor)? = #isolation,
+                   observeMetrics: (@Sendable ([String: String]) -> Void)? = nil,
                    observeTransfer: (@Sendable (NativeHLSPlaybackDiagnostic) -> Void)? = nil,
                    consume: (Data, Double) throws -> Void) async throws {
     var request = request
@@ -218,7 +219,7 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
     var prefix = Data()
     var total = 0
     do {
-      for try await chunk in stream(request, observeTransfer: observeTransfer) {
+      for try await chunk in stream(request, observeMetrics: observeMetrics, observeTransfer: observeTransfer) {
         defer { consumedChunk(chunk) }
         total += chunk.data.count
         guard total < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
@@ -228,10 +229,10 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
     } catch let error as URLError where incrementalCMAF && error.code == .timedOut && prefix.count == total {
       try Task.checkCancellation()
       // Parts may already be playing. Replay once, passing only a verified continuation
-      // into the existing remuxer, even if the CDN changes chunk boundaries.
+      // into the existing parser, even if the CDN changes chunk boundaries.
       request.timeoutInterval = 2
       var matched = 0
-      for try await chunk in stream(request, observeTransfer: observeTransfer) {
+      for try await chunk in stream(request, observeMetrics: observeMetrics, observeTransfer: observeTransfer) {
         defer { consumedChunk(chunk) }
         let overlap = min(prefix.count - matched, chunk.data.count)
         guard chunk.data.prefix(overlap).elementsEqual(prefix[matched..<(matched + overlap)]) else {
@@ -244,6 +245,10 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
         try consume(Data(chunk.data.dropFirst(overlap)), chunk.receivedAtUptime)
       }
       guard matched == prefix.count else { throw NativeHLSError.invalidMedia }
+      try Task.checkCancellation()
+      observeTransfer?(.init(event: .delivery,
+        attributes: ["stage": "prefetch_replay", "outcome": "completed"], metrics: [:],
+        counters: ["verified_prefix_bytes": matched, "resumed_bytes": total - matched]))
     }
     try Task.checkCancellation()
   }
