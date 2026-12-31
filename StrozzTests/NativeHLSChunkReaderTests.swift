@@ -345,7 +345,7 @@ final class NativeHLSChunkReaderTests: XCTestCase {
     let start = ProcessInfo.processInfo.systemUptime
     try await reader.readSegment(URLRequest(url: base.appendingPathComponent("resume")),
       incrementalCMAF: true) { bytes, _ in received.append(bytes) }
-    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1.6)
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1)
     XCTAssertEqual(received, Data([1, 2, 3, 4]))
     XCTAssertEqual(server.requestCount, 2)
   }
@@ -384,7 +384,67 @@ final class NativeHLSChunkReaderTests: XCTestCase {
     XCTAssertEqual(server.requestCount, 1)
   }
 
-  func testStalledPrefetchRejectsChangedPrefixAndDoesNotRetryTwice() async throws {
+  func testUnansweredPrefetchRetriesBeforeTheLiveBufferDrains() async throws {
+    let server = try ChunkReaderServer()
+    let base = try await server.start()
+    let reader = NativeHLSChunkReader()
+    defer { reader.stop(); server.stop() }
+    let start = ProcessInfo.processInfo.systemUptime
+    var received = Data()
+    try await reader.readSegment(URLRequest(url: base.appendingPathComponent("no-headers")),
+      incrementalCMAF: true) { bytes, _ in received.append(bytes) }
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1)
+    XCTAssertEqual(received, Data([1, 2, 3, 4]))
+    XCTAssertEqual(server.requestCount, 2)
+  }
+
+  func testStalledReplayUsesFinalSegmentAndVerifiesBytesAddedByRetry() async throws {
+    for changed in [false, true] {
+      let server = try ChunkReaderServer()
+      let base = try await server.start()
+      let reader = NativeHLSChunkReader()
+      defer { reader.stop(); server.stop() }
+      let probe = TransferReportProbe()
+      var received = Data()
+      do {
+        let finalURL = try await reader.readSegment(URLRequest(url: base.appendingPathComponent("twice")),
+          incrementalCMAF: true, completedURL: { base.appendingPathComponent(changed ? "changed" : "final") },
+          observeTransfer: { probe.append($0) }) { bytes, _ in received.append(bytes) }
+        XCTAssertFalse(changed)
+        XCTAssertEqual(finalURL, base.appendingPathComponent("final"))
+        XCTAssertEqual(probe.values.last?.attributes["replay_source"], "completed_playlist")
+        XCTAssertEqual(probe.values.last?.counters["verified_prefix_bytes"], 2)
+        XCTAssertEqual(probe.values.last?.counters["resumed_bytes"], 2)
+      } catch NativeHLSError.transition where changed {
+      }
+      XCTAssertEqual(received, changed ? Data([1, 2]) : Data([1, 2, 3, 4]))
+      XCTAssertEqual(server.requestCount, 3)
+    }
+  }
+
+  func testOnlyCompletedSamePeriodAndMapCanReplacePrefetch() throws {
+    let playlist = try XCTUnwrap(URL(string: "https://example.com/live.m3u8"))
+    let entry = NativeCMAF.Entry(sequence: 12, url: playlist.appendingPathComponent("pending"),
+      duration: nil, date: nil, initialization: URL(string: "https://example.com/init.mp4"),
+      discontinuity: 3, tags: [])
+    let text = """
+    #EXTM3U
+    #EXT-X-MEDIA-SEQUENCE:12
+    #EXT-X-DISCONTINUITY-SEQUENCE:3
+    #EXT-X-MAP:URI="init.mp4"
+    #EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z
+    #EXTINF:2,
+    final.mp4
+    """
+    XCTAssertEqual(try entry.completedURL(in: Data(text.utf8), playlist: playlist)?.lastPathComponent, "final.mp4")
+    for (from, to) in [("SEQUENCE:12", "SEQUENCE:13"), ("SEQUENCE:3", "SEQUENCE:4"),
+                       ("init.mp4", "other.mp4"), ("#EXTINF:2,\n", "#EXT-X-TWITCH-PREFETCH:")] {
+      let changed = text.replacingOccurrences(of: from, with: to)
+      XCTAssertNil(try entry.completedURL(in: Data(changed.utf8), playlist: playlist))
+    }
+  }
+
+  func testStalledPrefetchRejectsChangedPrefixAndDoesNotRetryWithoutFinalURL() async throws {
     for path in ["changed", "hold"] {
       let server = try ChunkReaderServer()
       let base = try await server.start()
@@ -608,10 +668,12 @@ private final class ChunkReaderServer: @unchecked Sendable {
       self.requests += 1
       let path = text.split(separator: " ").dropFirst().first ?? ""
       let failed = path == "/failure"
+      if path == "/no-headers" && self.requests == 1 { return }
       let partial = (path == "/resume" || path == "/changed") && self.requests == 1
       let missingEnd = path == "/missing-end" && self.requests == 1
-      let held = path == "/hold" || partial || missingEnd || path == "/oversized"
+      let held = path == "/hold" || partial || missingEnd || path == "/oversized" || path == "/twice"
       var body = path == "/large" || path == "/missing-end" ? Self.largeBody : Data([1, 2, 3, 4])
+      if path == "/twice" { body = self.requests == 1 ? Data([1]) : Data([1, 2]) }
       if path == "/oversized" { body = Data(repeating: 1, count: 4 * 1024 * 1024 + 1) }
       if partial { body = Data([1, 2]) }
       else if path == "/changed" { body = Data([1, 9, 3, 4]) }

@@ -35,6 +35,7 @@ actor NativeControlledHLSOrigin {
     let date: Date
     let dateTag: String
     let firstMovieSequence: UInt32
+    var completedURL: URL?
     var parts: [NativeTransportRemuxer.Part] = []
     var complete = false
     var duration = 0.0
@@ -866,7 +867,10 @@ actor NativeControlledHLSOrigin {
                   "ingress_chunks": timing.chunks, "ingress_bytes": timing.bytes]))
             }
           }
-          try await reader.readSegment(request, incrementalCMAF: format != nil && entry.duration == nil,
+          let finalURL = try await reader.readSegment(request, incrementalCMAF: format != nil && entry.duration == nil,
+            completedURL: { [entry, playlist = variant.url] in
+              try await entry.completedURL(in: self.data(playlist, timeout: 1), playlist: playlist)
+            },
             observeTransfer: { [variant] detail in
               emitTrace?(.init(event: detail.event,
                 attributes: detail.attributes.merging(["pipeline": "controlled_cmaf"]) { _, new in new },
@@ -880,6 +884,9 @@ actor NativeControlledHLSOrigin {
             }
             try checkRunning()
             try consume(bytes, remuxer: &remuxer, sequence: sequence)
+          }
+          if let finalURL, let last = segments.indices.last, segments[last].sequence == sequence {
+            segments[last].completedURL = finalURL
           }
           bodyComplete = true
         }
@@ -1208,7 +1215,7 @@ actor NativeControlledHLSOrigin {
     var expected = segment.entry.sequence
     for candidate in candidates.reversed() {
       guard candidate.entry.sequence == expected else { throw NativeHLSError.transition }
-      var bytes = try await data(candidate.entry.url, media: true)
+      var bytes = try await data(candidate.completedURL ?? candidate.entry.url, media: true)
       if candidate.startupSkip > 0 {
         let start = try NativeTransportStream.randomAccessSegment(bytes)
         guard abs(start.skippedDuration - candidate.startupSkip) < 0.000001 else {

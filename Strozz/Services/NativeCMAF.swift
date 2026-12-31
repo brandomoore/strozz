@@ -309,6 +309,16 @@ enum NativeCMAF {
     let initialization: URL?
     let discontinuity: Int
     let tags: [String]
+
+    func completedURL(in bytes: Data, playlist: URL) throws -> URL? {
+      let refreshed = try NativeCMAF.manifest(String(decoding: bytes, as: UTF8.self), url: playlist)
+      guard duration == nil, let initialization,
+        let final = refreshed.entries.first(where: { $0.sequence == sequence }),
+        final.duration != nil, final.initialization == initialization,
+        final.discontinuity == discontinuity,
+        date == nil || final.date == date else { return nil }
+      return final.url
+    }
   }
 
   struct Manifest: Sendable {

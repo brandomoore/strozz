@@ -135,7 +135,7 @@ actor NativeHLSOrigin {
   }
   struct Segment: Sendable {
     let sequence: Int
-    let url: URL
+    var url: URL
     let date: Date
     var initialization: URL?
     var initializationRange: Int? = nil
@@ -1117,7 +1117,12 @@ actor NativeHLSOrigin {
           }
         }
         operation = "media"
-        try await reader.readSegment(request(entry.url), incrementalCMAF: track != nil && entry.duration == nil,
+        let finalURL = try await reader.readSegment(request(entry.url),
+          incrementalCMAF: track != nil && entry.duration == nil,
+          completedURL: {
+            guard let playlist = await self.sources[index]?.url else { throw CancellationError() }
+            return try await entry.completedURL(in: self.data(playlist, timeout: 1), playlist: playlist)
+          },
           observeMetrics: observeMetrics, observeTransfer: transfer) { bytes, receivedAt in
           let consumedAt = ProcessInfo.processInfo.systemUptime
           let processing = emitTrace.map { _ in NativeHLSChunkReader.ProcessingTiming() }
@@ -1247,6 +1252,7 @@ actor NativeHLSOrigin {
         }
         if var source = sources[index], !source.segments.isEmpty {
           let last = source.segments.count - 1
+          if let finalURL { source.segments[last].url = finalURL }
           source.segments[last].complete = true
           source.segments[last].transportContinuation = transportStream.continuation
           let duration = source.segments[last].duration

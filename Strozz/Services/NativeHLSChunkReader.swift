@@ -208,49 +208,63 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
     super.init()
   }
 
+  @discardableResult
   func readSegment(_ request: URLRequest, incrementalCMAF: Bool,
                    isolation: isolated (any Actor)? = #isolation,
+                   completedURL: (@Sendable () async throws -> URL?)? = nil,
                    observeMetrics: (@Sendable ([String: String]) -> Void)? = nil,
                    observeTransfer: (@Sendable (NativeHLSPlaybackDiagnostic) -> Void)? = nil,
-                   consume: (Data, Double) throws -> Void) async throws {
+                   consume: (Data, Double) throws -> Void) async throws -> URL? {
     var request = request
     // This is an idle timeout, not a deadline for the paced two-second response.
-    if incrementalCMAF { request.timeoutInterval = 1 }
+    if incrementalCMAF { request.timeoutInterval = 0.4 }
     var prefix = Data()
     var total = 0
-    do {
-      for try await chunk in stream(request, observeMetrics: observeMetrics, observeTransfer: observeTransfer) {
-        defer { consumedChunk(chunk) }
-        total += chunk.data.count
-        guard total < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
-        if incrementalCMAF, total <= 4 * 1024 * 1024 { prefix.append(chunk.data) }
-        try consume(chunk.data, chunk.receivedAtUptime)
-      }
-    } catch let error as URLError where incrementalCMAF && error.code == .timedOut && prefix.count == total {
+    var attempt = 0
+    while true {
       try Task.checkCancellation()
-      // Parts may already be playing. Replay once, passing only a verified continuation
-      // into the existing parser, even if the CDN changes chunk boundaries.
-      request.timeoutInterval = 2
+      // Freeze the comparison length, not the data: a retry can deliver new
+      // bytes and then stall again. Those bytes must also match on replay.
+      let published = total
       var matched = 0
-      for try await chunk in stream(request, observeMetrics: observeMetrics, observeTransfer: observeTransfer) {
-        defer { consumedChunk(chunk) }
-        let overlap = min(prefix.count - matched, chunk.data.count)
-        guard chunk.data.prefix(overlap).elementsEqual(prefix[matched..<(matched + overlap)]) else {
-          throw NativeHLSError.transition
+      do {
+        for try await chunk in stream(request, observeMetrics: observeMetrics, observeTransfer: observeTransfer) {
+          defer { consumedChunk(chunk) }
+          let overlap = min(published - matched, chunk.data.count)
+          if overlap > 0 {
+            guard chunk.data.prefix(overlap).elementsEqual(prefix[matched..<(matched + overlap)]) else {
+              throw NativeHLSError.transition
+            }
+            matched += overlap
+            if overlap == chunk.data.count { continue }
+          }
+          let bytes = overlap == 0 ? chunk.data : Data(chunk.data.dropFirst(overlap))
+          total += bytes.count
+          guard total < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
+          if incrementalCMAF, attempt < 2, total <= 4 * 1024 * 1024 { prefix.append(bytes) }
+          try consume(bytes, chunk.receivedAtUptime)
         }
-        matched += overlap
-        guard overlap < chunk.data.count else { continue }
-        total += chunk.data.count - overlap
-        guard total < 32 * 1024 * 1024 else { throw NativeHLSError.invalidMedia }
-        try consume(Data(chunk.data.dropFirst(overlap)), chunk.receivedAtUptime)
+      } catch let error as URLError where incrementalCMAF && error.code == .timedOut
+        && attempt < 2 && prefix.count == total {
+        try Task.checkCancellation()
+        if attempt == 1 {
+          guard let url = try await completedURL?() else { throw error }
+          request.url = url
+        }
+        request.timeoutInterval = 1.5
+        attempt += 1
+        continue
       }
-      guard matched == prefix.count else { throw NativeHLSError.invalidMedia }
       try Task.checkCancellation()
-      observeTransfer?(.init(event: .delivery,
-        attributes: ["stage": "prefetch_replay", "outcome": "completed"], metrics: [:],
-        counters: ["verified_prefix_bytes": matched, "resumed_bytes": total - matched]))
+      guard matched == published else { throw NativeHLSError.invalidMedia }
+      if attempt > 0 {
+        observeTransfer?(.init(event: .delivery,
+          attributes: ["stage": "prefetch_replay", "outcome": "completed",
+            "replay_source": attempt == 2 ? "completed_playlist" : "prefetch"], metrics: [:],
+          counters: ["verified_prefix_bytes": matched, "resumed_bytes": total - matched]))
+      }
+      return attempt == 2 ? request.url : nil
     }
-    try Task.checkCancellation()
   }
 
   func stream(_ request: URLRequest,

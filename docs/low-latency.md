@@ -723,12 +723,16 @@ identify the responsible lock or OS scheduler; nested indexing/publication
 measurements overlap and must not be added together. Failed work is marked
 `completed=false`; unavailable CPU clocks carry error codes, not zero CPU.
 
-Controlled Auto and fixed-quality passthrough retry an incremental CMAF prefetch once after one second
-without data. The replay has a two-second idle timeout and must match every
-byte already consumed before feeding new bytes to the same remuxer or indexer.
+Controlled Auto and fixed-quality passthrough retry an incremental CMAF
+prefetch after 400 ms without data. If that replay also stalls, refresh the
+rendition playlist once (one-second idle timeout) and try only a completed
+entry with the same upstream sequence, discontinuity, map and any explicit
+prefetch date. Both replays have a 1.5-second idle timeout and must match
+every byte already consumed, including bytes added by the first retry,
+before feeding new bytes to the same remuxer or indexer.
 If only the response ending was missing, a matching complete replay finishes
 the segment without publishing any bytes twice. A completed `prefetch_replay`
-reports `verified_prefix_bytes` and `resumed_bytes` in delivery timing. The
+reports `replay_source`, `verified_prefix_bytes` and `resumed_bytes` in delivery timing. The
 comparison prefix is limited to 4 MiB per active request. Larger partial
 segments, mismatches and failed retries use normal native recovery. Completed
 segments and TS keep their existing timeouts.
