@@ -115,6 +115,9 @@ final class NativeForegroundPlaybackLiveTests: XCTestCase {
     let fullscreenItem = try XCTUnwrap(fullscreenPlayer.currentItem)
     let position = fullscreenItem.currentTime().seconds
     registry.returnToCard(channel.channelKey, model: model, opening: opening)
+    XCTAssertNil(registry.takeReturningPreview(for: "neighbor"))
+    XCTAssertTrue(fullscreenPlayer.currentItem === fullscreenItem)
+    XCTAssertTrue(fullscreenPlayer.isMuted)
     presenter.dismiss(animated: false)
     try await Task.sleep(for: .milliseconds(150))
     XCTAssertTrue(live.player === fullscreenPlayer)

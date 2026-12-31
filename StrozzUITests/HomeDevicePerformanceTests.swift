@@ -94,6 +94,35 @@ final class HomeDevicePerformanceTests: XCTestCase {
   }
 
   #if DEBUG
+  func testBackRestoresSelectedFollowingCard() throws {
+    guard ProcessInfo.processInfo.environment["STROZZ_HOME_PLAYBACK_PERF"] == "1" else {
+      throw XCTSkip("Opt in to muted live playback on an idle test Apple TV.")
+    }
+    defer { app.terminate() }
+    #if targetEnvironment(simulator)
+    // Use the live Trending roster in the same rail without requiring iCloud.
+    let focused = launchHome(arguments: ["-icloudAccountSignedOut", "YES"])
+    #else
+    let focused = launchHome()
+    #endif
+    let first = focused.identifier
+    XCUIRemote.shared.press(.right)
+    let selected = focused.identifier
+    XCTAssertNotEqual(selected, first)
+    let card = app.buttons[selected]
+    XCUIRemote.shared.press(.select)
+    let ready = app.descendants(matching: .any).matching(NSPredicate(
+      format: "identifier == 'player-video-surface' AND value == 'Ready'")).firstMatch
+    XCTAssertTrue(ready.waitForExistence(timeout: 30))
+    XCUIRemote.shared.press(.menu)
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == true"), object: card)
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 2), .completed)
+    Thread.sleep(forTimeInterval: 3)
+    XCTAssertTrue(card.hasFocus)
+    XCUIRemote.shared.press(.left)
+    XCTAssertFalse(card.hasFocus)
+  }
+
   func testHomeLivePlayback() throws {
     guard ProcessInfo.processInfo.environment["STROZZ_HOME_PLAYBACK_PERF"] == "1" else {
       throw XCTSkip("Opt in to muted live playback on an idle test Apple TV.")

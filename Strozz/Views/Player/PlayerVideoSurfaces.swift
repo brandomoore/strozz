@@ -82,9 +82,10 @@ final class CardPreviewRegistry {
   }
 
   func takeReturningPreview(for key: String) -> NativeLivePreview? {
-    guard let pending = returning else { return nil }
+    // tvOS can briefly focus a neighbor while dismissing the player.
+    guard let pending = returning, key == pending.key else { return nil }
     returning = nil
-    guard key == pending.key, pending.preview.isReady else {
+    guard pending.preview.isReady else {
       pending.preview.stop()
       return nil
     }

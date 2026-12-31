@@ -89,7 +89,7 @@ struct HomeFollowingSection: View {
           ForEach(channels, id: \.channelKey) { channel in
             HomeRailStreamCard(
               channel: channel,
-              itemID: "following-\(channel.channelKey)",
+              itemID: HomeFollowingFocus.card(channel.channelKey),
               layout: style.cardLayout(for: rail),
               onWatch: onWatch,
               onGoToChannel: onGoToChannel,

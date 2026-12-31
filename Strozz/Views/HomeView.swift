@@ -47,6 +47,7 @@ struct HomeView: View {
   @State private var previews = CardPreviewRegistry()
   @AppStorage(PersistenceKey.previewAudio) private var previewAudio = true
   @State private var openingPreview: OpeningPreview?
+  @State private var playerReturnFocus: String?
 
   private var cardSelection: Binding<FollowedChannel?> {
     Binding(get: { selectedChannel }, set: { channel in
@@ -55,8 +56,9 @@ struct HomeView: View {
     })
   }
 
-  private func openCard(_ channel: FollowedChannel) {
+  private func openCard(_ channel: FollowedChannel, returnFocus: String? = nil) {
     guard selectedChannel == nil else { return }
+    playerReturnFocus = returnFocus
     let preview = previews.claim(channel.channelKey)
     var transaction = Transaction()
     transaction.disablesAnimations = preview != nil
@@ -486,6 +488,7 @@ struct HomeView: View {
       openingPreview = nil
       handlePlayerDismissal()
       startPendingMultiview()
+      restorePlayerFocus()
     }) { channel in
       PlayerView(channel: channel.login, auth: auth, goLive: goLive, posterURL: channel.thumbnailURL,
         openingPreview: openingPreview,
@@ -607,7 +610,7 @@ struct HomeView: View {
             waitingForRoster: homeStreamsInitiallyLoading,
             rail: rail,
             style: railStyle,
-            onWatch: openCard,
+            onWatch: { openCard($0, returnFocus: "foryou-\($0.channelKey)") },
             onGoToChannel: { channelPageTarget = ChannelPageTarget(channel: $0) },
             onNotInterested: { markNotInterested($0) },
             focusedItemID: $focusedItemID
@@ -617,7 +620,7 @@ struct HomeView: View {
             waitingForRoster: homeStreamsInitiallyLoading,
             rail: rail,
             style: railStyle,
-            onWatch: openCard,
+            onWatch: { openCard($0, returnFocus: "topstreams-\($0.channelKey)") },
             onGoToChannel: { channelPageTarget = ChannelPageTarget(channel: $0) },
             onNotInterested: { markNotInterested($0) },
             focusedItemID: $focusedItemID
@@ -673,7 +676,7 @@ struct HomeView: View {
     if isYouTubeOnly(channel) {
       playYouTube(channel)
     } else {
-      openCard(channel)
+      openCard(channel, returnFocus: HomeFollowingFocus.card(channel.channelKey))
     }
   }
 
@@ -735,6 +738,18 @@ struct HomeView: View {
         guard !isPresentingCover, selectedSidebarTab == .home else { return }
         focusedItemID = HomeFollowingFocus.card(first.channelKey)
       }
+    }
+  }
+
+  private func restorePlayerFocus() {
+    guard let target = playerReturnFocus else { return }
+    playerReturnFocus = nil
+    // Let the cover relinquish the focus environment before requesting the card.
+    Task { @MainActor in
+      await Task.yield()
+      guard isForeground, !isPresentingCover, selectedSidebarTab == .home,
+        homePath.isEmpty, !showingFollowingDirectory else { return }
+      focusedItemID = target
     }
   }
 

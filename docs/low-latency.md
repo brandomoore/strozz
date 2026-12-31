@@ -361,7 +361,9 @@ iOS SDK. Provider availability and stream formats can change.
   preview fades out before foreground audio fades in. The preview stops on
   display readiness, dismissal, failure or after six seconds. Back transfers
   the playing native item and origin to the matching focused card, muted.
-  Focus loss stops it; an unclaimed return expires after two seconds.
+  Home restores the originating rail and channel, not the first card. A
+  transient neighboring focus cannot consume the pending handoff. Focus
+  loss after attachment stops it; an unclaimed return expires after two seconds.
   Reduce Motion skips both animations. Navigation
   does not start a second player or change the preview delay.
   On TV, preserve a paused or rewound position when it can be restored. If the
