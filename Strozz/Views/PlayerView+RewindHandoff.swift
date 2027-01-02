@@ -62,44 +62,15 @@ extension PlayerView {
 
   // MARK: - Seam detection
 
-  /// Drives both directions of the live↔VOD seam from the scrub path. Called after
-  /// the scrub target is computed in `rewindStep` / `handleScrubTick`.
-  func checkVODSeamTransitions(
-    target: Double, window: (start: Double, end: Double, now: Double)
+  /// Capture the requested instant before seeking. A reversal before the final
+  /// seek settles must not switch items, even if a preview touched the floor.
+  func stageRewindHandoff(
+    requested: Double, window: (start: Double, end: Double, now: Double)
   ) {
-    guard isLiveSession, streamRewindEnabled, !vodHandoffTransitionInFlight else { return }
-    if liveVODHandoff?.isActive == true {
-      maybeReturnToLive(approaching: target, window: window)
-    } else {
-      maybeHandOffToVOD(approaching: target, window: window)
-    }
-  }
-
-  /// While playing live: when the scrub target reaches the DVR floor, capture its
-  /// wall-clock instant (from the still-live item) and hand off to the VOD.
-  private func maybeHandOffToVOD(
-    approaching target: Double, window: (start: Double, end: Double, now: Double)
-  ) {
-    guard !isVOD else { return }
-    guard target <= window.start + vodHandoffFloorThresholdSeconds else { return }
-    // Anchor on the floor's wall clock so the VOD picks up exactly where the live
-    // history ends, regardless of how far past the floor the swipe overran.
-    guard let floorWallClock =
-      wallClock(atPlayerTime: max(target, window.start)) ?? wallClock(atPlayerTime: window.start)
-    else { return }
-    vodHandoffTransitionInFlight = true
-    Task { await enterLiveVODHandoff(atWallClock: floorWallClock) }
-  }
-
-  /// While in the hand-off VOD: when the scrub target reaches the VOD's recorded
-  /// edge, hand back to the live stream.
-  private func maybeReturnToLive(
-    approaching target: Double, window: (start: Double, end: Double, now: Double)
-  ) {
-    guard isVOD else { return }
-    guard target >= window.end - vodReturnEdgeThresholdSeconds else { return }
-    vodHandoffTransitionInFlight = true
-    Task { await returnToLiveFromHandoff() }
+    model.rewindPastFloor = nil
+    guard isLiveSession, streamRewindEnabled, !isVOD, model.livePlatform == .twitch,
+      !isUsingAltSource, requested < window.start, let date = wallClock(atPlayerTime: requested) else { return }
+    model.rewindPastFloor = (requested, date)
   }
 
   // MARK: - Transitions
@@ -107,8 +78,8 @@ extension PlayerView {
   /// Live → VOD. Tears down the live-only machinery, swaps the player item to the
   /// in-progress VOD, seeks to the mapped offset, and starts chat replay — without
   /// rebuilding the view, so the transport/chat/layout all carry over.
-  func enterLiveVODHandoff(atWallClock wallClock: Date) async {
-    defer { vodHandoffTransitionInFlight = false }
+  func enterLiveVODHandoff(atWallClock wallClock: Date, item liveItem: AVPlayerItem, intent: UUID) async {
+    guard liveItem === player.currentItem, intent == model.nativePositionIntent else { return }
     guard let handoff = await resolveBroadcastVODIfNeeded() else { return }
     let broadcast = handoff.broadcast
     let offset = RewindVODMapping.vodOffset(
@@ -117,9 +88,13 @@ extension PlayerView {
     // Resolve the VOD playlist *before* touching live playback, so that a
     // sub-only / still-processing / unavailable VOD simply leaves the hard DVR
     // floor in place — no teardown, no reload, no lost rewind history.
-    guard let url = try? await PlaybackService.vodMasterURL(id: broadcast.id) else { return }
+    guard let url = try? await PlaybackService.vodMasterURL(id: broadcast.id),
+      !Task.isCancelled, liveItem === player.currentItem, intent == model.nativePositionIntent,
+      liveVODHandoff?.broadcast.id == broadcast.id, !isScrubbing else { return }
 
     // Commit: tear down live-only machinery and swap to the VOD.
+    vodHandoffTransitionInFlight = true
+    defer { vodHandoffTransitionInFlight = false }
     teardownLiveForHandoff()
     // Flip into VOD mode (isVOD becomes true → live-only UI/machinery gates off).
     liveVODHandoff?.isActive = true
@@ -132,11 +107,11 @@ extension PlayerView {
     let item = AVPlayerItem(asset: asset)
     replacePlaybackItem(with: item)
     await seekReadyItem(item, to: offset)
+    guard item === player.currentItem else { return }
     installVODTimeObserver()
     replay.start(vodID: broadcast.id, channelLogin: channel.isEmpty ? nil : channel, isGrowing: true)
     replay.update(toOffset: offset)
     scrubTargetSeconds = nil
-    isUserPaused = false
     // If the viewer is still mid-swipe, leave playback for `endScrub` to resume so
     // the swap doesn't fight the in-progress scrub.
     if !isScrubbing { resumePlayback() }

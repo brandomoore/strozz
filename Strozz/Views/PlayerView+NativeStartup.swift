@@ -106,6 +106,7 @@ extension PlayerView {
             recordPlaybackEvent("playback_presented", metrics: ["buffer_ahead_seconds": buffer ?? -1],
               flags: ["startup_complete": model.startupProgress.hasStarted])
           }
+          if applyStartupRewindIfNeeded() { return }
         }
         if item.status == .failed || ContinuousClock.now >= deadline {
           if !model.nativeStartupComplete { recoverNativeHLS(.timeout) }

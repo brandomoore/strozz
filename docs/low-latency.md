@@ -199,6 +199,12 @@ obsolete hardcoded key forever or interrupt video.
 
 IVS `#EXT-X-PREFETCH` and `#EXT-X-PREFETCH-DISCONTINUITY` preserve real source
 sequences, timestamps, and periods. Auto retains all advertised video qualities.
+On tvOS, Left/Right steps accumulate in ten-second increments. A native item
+can publish 30 minutes of history while its clock still reads zero; apply
+queued steps only after startup alignment. Forward input at live must not
+reload the item. Only a settled rewind **past** the DVR floor should open the
+in-progress archive, never a preview or an in-window target near the floor.
+
 On tvOS, switching a running native Twitch stream to Auto resolves a fresh
 master first. A fixed selection also checks its live media playlist. Keep the
 current item and preference if validation fails or the viewer changes source

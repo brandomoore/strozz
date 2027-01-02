@@ -383,6 +383,11 @@ extension PlayerView {
   func replacePlaybackItem(with item: AVPlayerItem?) {
     if item == nil { model.mediaServicesResetPending = false }
     if item !== player.currentItem {
+      scrubCommitTask?.cancel()
+      scrubTargetSeconds = nil
+      model.startupRewindDelta = 0
+      model.rewindPastFloor = nil
+      isScrubbing = false
       model.routeResumeTask?.cancel()
       model.qualitySwitchTask?.cancel()
       model.qualitySwitchTask = nil

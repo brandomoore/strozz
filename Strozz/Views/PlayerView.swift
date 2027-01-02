@@ -443,10 +443,6 @@ struct PlayerView: View {
 
   // MARK: Stream Rewind → VOD hand-off tuning
 
-  /// How close (seconds) the scrub target must come to the DVR floor before the
-  /// player resolves and hands off to the in-progress broadcast VOD. A small lead
-  /// so the seam happens just before the viewer hits the hard wall.
-  let vodHandoffFloorThresholdSeconds: Double = 8
   /// How close (seconds) the scrub target must come to the VOD's recorded edge
   /// before the player hands back to the live stream.
   let vodReturnEdgeThresholdSeconds: Double = 8
@@ -465,12 +461,7 @@ struct PlayerView: View {
   let rewindWindowSeconds: Double = 1800
   /// Seconds the rewind step buttons jump per press.
   let rewindStepSeconds: Double = 10
-  /// Trackpad swipe sensitivity, expressed as how much finger travel it takes to
-  /// scrub across the *entire* current seekable window (the surface spans roughly
-  /// -1...1, so one firm edge-to-edge swipe ≈ 1.5 units). Scrubbing is therefore
-  /// proportional to the window — like YouTube/Apple's players — so a tiny
-  /// just-arrived DVR window and a full 30-min one both feel the same instead of
-  /// the small one being hypersensitive.
+  /// Live sessions additionally cap sensitivity, including inside a growing archive.
   let scrubFullWindowTravelUnits: Double = 4
   // The latency win comes from the proxy promoting Twitch prefetch segments — not
   // from starving buffers or chasing the edge, both of which caused freezes and

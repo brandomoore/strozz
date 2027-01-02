@@ -149,6 +149,74 @@ final class PlayerChatInputTests: XCTestCase {
     }
   }
 
+  func testClickpadDriftDoesNotTurnAPressIntoASwipe() {
+    let input = ScrubInputCoordinator()
+    var starts = 0
+    input.onScrubBegan = { starts += 1 }
+    for x in [-0.8, -0.71, -0.75, 0.0] {
+      input.handleTouch(x: x, touching: x != 0, duration: 1 / 60)
+    }
+    XCTAssertEqual(starts, 0)
+    for x in [0.7, 0.4] { input.handleTouch(x: x, touching: true, duration: 1 / 60) }
+    XCTAssertEqual(starts, 1)
+  }
+
+  func testLiveRewindWaitsForStartupAndAccumulatesFromTheIntendedPosition() async throws {
+    try await withPlayer(isVOD: false) { view, item in
+      item.windowEnd = 1799.8
+      item.clock = 0
+      view.model.isUsingNativeHLS = true
+      view.model.nativeStartupComplete = false
+      view.isUserPaused = false
+      view.rewindStep(-10)
+      XCTAssertTrue(item.seeks.isEmpty)
+      XCTAssertNil(view.scrubTargetSeconds)
+      XCTAssertEqual(view.model.startupRewindDelta, -10)
+      item.clock = 1798
+      view.model.nativeStartupComplete = true
+      XCTAssertTrue(view.applyStartupRewindIfNeeded())
+      XCTAssertFalse(view.applyStartupRewindIfNeeded())
+      XCTAssertEqual(item.seeks, [1788])
+      view.rewindStep(-10)
+      view.rewindStep(10)
+      XCTAssertEqual(view.scrubTargetSeconds, 1788)
+      XCTAssertEqual(item.seeks, [1788])
+      view.replacePlaybackItem(with: nil)
+      XCTAssertNil(view.scrubTargetSeconds)
+      XCTAssertEqual(view.model.startupRewindDelta, 0)
+    }
+  }
+
+  func testLiveForwardDriftAndInWindowStepsNeverCrossTheArchiveSeam() async throws {
+    try await withPlayer(isVOD: false) { view, item in
+      view.requestSeekBarFocus()
+      try await settle()
+      item.windowEnd = 1800
+      item.clock = 1798
+      view.isUserPaused = false
+      view.beginScrub()
+      view.handleScrubTick(0.2)
+      XCTAssertNil(view.scrubTargetSeconds)
+      XCTAssertTrue(item.seeks.isEmpty)
+      view.handleScrubTick(-0.2)
+      XCTAssertEqual(view.scrubTargetSeconds, 1786)
+      view.isUserPaused = true
+      view.endScrub()
+      view.scrubTargetSeconds = nil
+      item.clock = 14.94
+      item.windowEnd = 28
+      view.rewindStep(-10)
+      XCTAssertEqual(try XCTUnwrap(view.scrubTargetSeconds), 4.94, accuracy: 0.001)
+      XCTAssertNil(view.model.rewindPastFloor)
+      XCTAssertFalse(view.vodHandoffTransitionInFlight)
+      view.rewindStep(-10)
+      XCTAssertEqual(try XCTUnwrap(view.model.rewindPastFloor).date.timeIntervalSince1970, 999994.94, accuracy: 0.001)
+      view.rewindStep(10)
+      XCTAssertNil(view.model.rewindPastFloor)
+      XCTAssertEqual(try XCTUnwrap(view.scrubTargetSeconds), 4.94, accuracy: 0.001)
+    }
+  }
+
   func testLeavingScrubberStopsAnalogInputAndReturningStillSeeks() async throws {
     for isVOD in [false, true] {
       try await withPlayer(isVOD: isVOD) { view, item in
@@ -321,9 +389,12 @@ private final class InputHostingController<Content: View>: UIHostingController<C
 private final class InputTrackingItem: AVPlayerItem, @unchecked Sendable {
   private nonisolated let recordedSeeks = OSAllocatedUnfairLock(initialState: [Double]())
   var seeks: [Double] { recordedSeeks.withLock { $0 } }
-  override func currentTime() -> CMTime { CMTime(seconds: 100, preferredTimescale: 600) }
+  var clock = 100.0
+  var windowEnd = 200.0
+  override func currentTime() -> CMTime { CMTime(seconds: clock, preferredTimescale: 600) }
+  override func currentDate() -> Date? { Date(timeIntervalSince1970: 1_000_000 + clock) }
   override var seekableTimeRanges: [NSValue] {
-    [NSValue(timeRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 200, preferredTimescale: 600)))]
+    [NSValue(timeRange: CMTimeRange(start: .zero, duration: CMTime(seconds: windowEnd, preferredTimescale: 600)))]
   }
   override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
     recordedSeeks.withLock { $0.append(time.seconds) }

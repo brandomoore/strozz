@@ -174,18 +174,33 @@ extension PlayerView {
     (window.end - position) <= targetLiveEdgeSeconds + 4
   }
 
+  func applyStartupRewindIfNeeded() -> Bool {
+    guard model.startupRewindDelta < 0 else { return false }
+    let delta = model.startupRewindDelta
+    model.startupRewindDelta = 0
+    rewindStep(delta)
+    return true
+  }
+
   /// Steps the playhead by `delta` seconds with instant orb feedback and a
   /// coalesced, tolerant seek so the viewer can spam left/right fluidly without
   /// each press triggering a full rebuffer hiccup.
   func rewindStep(_ delta: Double) {
+    guard !vodHandoffTransitionInFlight else { return }
+    // A fresh native item publishes the full DVR range before its clock leaves zero.
+    if model.isUsingNativeHLS, !model.nativeStartupComplete, pinnedToLive, !isUserPaused {
+      model.startupRewindDelta = min(0, model.startupRewindDelta + delta)
+      return
+    }
+    guard let window = currentSeekWindow() else { return }
+    if delta > 0, isFollowingLiveEdge, scrubTargetSeconds == nil { return }
     cancelNativeStartup()
     cancelNativeCatchUp(reason: "manual_seek")
     model.nativePositionIntent = UUID()
     model.fallbackRestoreTask?.cancel()
     if model.isUsingNativeHLS { player.currentItem?.automaticallyPreservesTimeOffsetFromLive = false }
-    guard let window = currentSeekWindow() else { return }
     let liveCap = isVOD ? window.end : max(window.end - targetLiveEdgeSeconds, window.start)
-    let base = scrubTargetSeconds ?? window.now
+    let base = model.rewindPastFloor?.requested ?? scrubTargetSeconds ?? window.now
     let target = min(max(base + delta, window.start), liveCap)
     recordPlaybackEvent(
       "seek_step_requested",
@@ -198,10 +213,11 @@ extension PlayerView {
       ]
     )
     if !isVOD { pinnedToLive = target >= liveCap - 0.5 }
+    let firstStep = scrubTargetSeconds == nil
     scrubTargetSeconds = target
     updateRewindReadout()
-    checkVODSeamTransitions(target: target, window: window)
-    throttledScrubSeek(to: target)
+    stageRewindHandoff(requested: base + delta, window: window)
+    if firstStep, !pinnedToLive || isVOD { throttledScrubSeek(to: target) }
     scheduleScrubCommit()
     scheduleHide()
   }
@@ -234,6 +250,7 @@ extension PlayerView {
 
   /// Toggles between pausing in place (DVR window keeps growing) and resuming.
   func toggleRewindPlayPause() {
+    model.startupRewindDelta = 0
     model.nativePositionIntent = UUID()
     cancelNativeStartup()
     cancelNativeCatchUp(reason: "manual_pause")
@@ -291,17 +308,18 @@ extension PlayerView {
   /// A real swipe has started (finger moved past the tap threshold). Pause the
   /// live video entirely so scrubbing never fights playback, and anchor the orb.
   func beginScrub() {
-    guard scrubberOwnsInput else { return }
+    guard scrubberOwnsInput, !vodHandoffTransitionInFlight,
+      !model.isUsingNativeHLS || model.nativeStartupComplete || isUserPaused,
+      let window = currentSeekWindow() else { return }
     cancelNativeStartup()
     cancelNativeCatchUp(reason: "manual_scrub")
     model.nativePositionIntent = UUID()
     model.fallbackRestoreTask?.cancel()
     if model.isUsingNativeHLS { player.currentItem?.automaticallyPreservesTimeOffsetFromLive = false }
-    guard let window = currentSeekWindow() else { return }
     isScrubbing = true
     scrubCommitTask?.cancel()
     hideTask?.cancel()
-    if scrubTargetSeconds == nil { scrubTargetSeconds = window.now }
+    if scrubTargetSeconds == nil, !isFollowingLiveEdge { scrubTargetSeconds = window.now }
     if !isUserPaused { player.pause() }
     recordPlaybackEvent(
       "scrub_started",
@@ -317,6 +335,7 @@ extension PlayerView {
   /// The swipe (and any momentum tail) has finished: commit a frame-accurate seek
   /// and resume playback unless the viewer is intentionally paused.
   func endScrub() {
+    guard isScrubbing else { return }
     isScrubbing = false
     if let target = scrubTargetSeconds {
       commitScrubSeek(to: target)
@@ -336,16 +355,18 @@ extension PlayerView {
   /// window*, advance the intended position, move the orb instantly, and issue a
   /// throttled tolerant seek.
   func handleScrubTick(_ deltaUnits: Double) {
-    guard scrubberOwnsInput, let window = currentSeekWindow() else { return }
+    guard isScrubbing, scrubberOwnsInput, let window = currentSeekWindow() else { return }
+    if deltaUnits > 0, !isVOD, pinnedToLive, scrubTargetSeconds == nil { return }
     let span = max(window.end - window.start, 0.001)
-    let deltaSeconds = deltaUnits * (span / scrubFullWindowTravelUnits)
+    let secondsPerUnit = span / scrubFullWindowTravelUnits
+    let deltaSeconds = deltaUnits * (isLiveSession ? min(60, secondsPerUnit) : secondsPerUnit)
     let liveCap = isVOD ? window.end : max(window.end - targetLiveEdgeSeconds, window.start)
-    let base = scrubTargetSeconds ?? window.now
+    let base = model.rewindPastFloor?.requested ?? scrubTargetSeconds ?? window.now
     let target = min(max(base + deltaSeconds, window.start), liveCap)
     if !isVOD { pinnedToLive = target >= liveCap - 0.5 }
     scrubTargetSeconds = target
     updateRewindReadout()
-    checkVODSeamTransitions(target: target, window: window)
+    stageRewindHandoff(requested: base + deltaSeconds, window: window)
     throttledScrubSeek(to: target)
   }
 
@@ -386,6 +407,7 @@ extension PlayerView {
   /// rebuffering and throws away the rewind window.
   func commitScrubSeek(to seconds: Double) {
     scrubCommitTask?.cancel()
+    scrubCommitTask = nil
     // Returning to the live edge of a live stream: a plain seek can't restore the
     // low latency we had before rewinding. While playing from the rewind buffer
     // AVPlayer stops polling Twitch for a fresh playlist, so the seekable tail
@@ -401,22 +423,38 @@ extension PlayerView {
       reloadToLiveEdge()
       return
     }
+    guard let item = player.currentItem else { return }
+    if liveVODHandoff?.isActive == true, let window = currentSeekWindow(),
+      seconds >= window.end - vodReturnEdgeThresholdSeconds, seconds >= window.now {
+      vodHandoffTransitionInFlight = true
+      Task { await returnToLiveFromHandoff() }
+      return
+    }
+    let intent = model.nativePositionIntent
+    let handoff = model.rewindPastFloor?.date
     let time = CMTime(seconds: seconds, preferredTimescale: 600)
     let telemetrySeek = model.playbackTelemetry.beginSeek(target: seconds, kind: isVOD ? "vod" : "live_dvr")
-    player.currentItem?.seek(to: time, completionHandler: { [self] finished in
+    item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { [self] finished in
       Task { @MainActor in
-        guard model.playbackTelemetry.finishSeek(
-          telemetrySeek, finished: finished, actual: CMTimeGetSeconds(player.currentTime())) else { return }
+        if let telemetrySeek {
+          guard model.playbackTelemetry.finishSeek(
+            telemetrySeek, finished: finished, actual: CMTimeGetSeconds(item.currentTime())) else { return }
+        }
         // A frame-accurate live seek can take a second or two to land. If the
         // viewer swipes again in the meantime, that gesture's seek supersedes this
         // one (AVPlayer fires this completion with `finished == false`) or a fresh
         // scrub is already underway. Either way a newer gesture now owns the
         // playhead, so bailing here keeps its accumulated `scrubTargetSeconds`
         // intact instead of wiping it back to the pre-seek position.
-        guard finished, !isScrubbing else { return }
+        guard finished, !isScrubbing, scrubCommitTask == nil, item === player.currentItem,
+          scrubTargetSeconds == seconds else { return }
+        model.rewindPastFloor = nil
         scrubTargetSeconds = nil
         if !isUserPaused { resumePlayback() }
         updateRewindReadout()
+        if let handoff {
+          Task { await enterLiveVODHandoff(atWallClock: handoff, item: item, intent: intent) }
+        }
       }
     })
   }

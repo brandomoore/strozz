@@ -505,7 +505,7 @@ final class ScrubInputCoordinator {
 
   /// Movement (in dpad units) required before a touch counts as a swipe rather
   /// than a tap/click.
-  private let tapThreshold = 0.05
+  private let tapThreshold = 0.16
   /// Per-frame multiplicative decay applied to the momentum velocity.
   private let momentumDecay = 0.88
   /// Below this speed (units/sec) the momentum tail is considered stopped.
@@ -558,7 +558,11 @@ final class ScrubInputCoordinator {
   @objc private func handleTick(_ link: CADisplayLink) {
     let duration = max(link.targetTimestamp - link.timestamp, 1.0 / 120.0)
     let sample = currentTouch()
+    handleTouch(x: sample.x, touching: sample.touching, duration: duration)
+  }
 
+  func handleTouch(x: Double, touching: Bool, duration: Double) {
+    let sample = (x: x, touching: touching)
     switch phase {
     case .idle:
       if sample.touching {

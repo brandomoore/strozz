@@ -275,6 +275,8 @@ final class PlayerModel {
   /// Live scrub position (seconds on the player timeline) while a jog is in
   /// progress; the actual `AVPlayerItem.seek` is throttled/coalesced against it.
   var scrubTargetSeconds: Double?
+  @ObservationIgnored var startupRewindDelta = 0.0
+  @ObservationIgnored var rewindPastFloor: (requested: Double, date: Date)?
   /// Throttle clock for the coalesced scrub seeks issued during a jog.
   var lastScrubSeekAt = Date.distantPast
   /// Debounced "settle" that commits a final frame-accurate seek once jogging stops.
