@@ -116,6 +116,18 @@ struct PlaybackService {
                               masterPlaylist: text.contains("#EXT-X-STREAM-INF:") ? text : nil)
     }
 
+    static func validateQuality(_ quality: String, in playback: StreamPlayback) async throws {
+        guard !playback.qualities.isEmpty else { throw PlaybackError.badResponse }
+        // resolve(for:) already fetched the master. Only a pinned media URL needs a second check.
+        if quality == "Auto" { return }
+        guard let variant = playback.qualities.first(where: { $0.name == quality }) else {
+            throw PlaybackError.badResponse
+        }
+        let playlist = try await fetchMaster(variant.url)
+        guard playlist.hasPrefix("#EXTM3U"), playlist.contains("#EXTINF:"),
+              !playlist.contains("#EXT-X-ENDLIST") else { throw PlaybackError.badResponse }
+    }
+
     /// Returns a lower-bitrate live stream URL tailored for lightweight previews
     /// (hover cards + ambient blurred backdrop). This reduces decoder/network
     /// pressure versus Source/Auto while preserving live motion.

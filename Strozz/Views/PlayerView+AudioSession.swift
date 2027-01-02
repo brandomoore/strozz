@@ -2,6 +2,30 @@ import AVFoundation
 import Foundation
 
 extension PlayerView {
+  func scheduleBluetoothDisconnectResume() {
+    guard let item = player.currentItem, canResumeAfterRouteChange else { return }
+    let intent = model.nativePositionIntent
+    // tvOS can pause a few hundred milliseconds after announcing the new route.
+    model.routeResumeTask = Task { @MainActor in
+      do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+      guard !Task.isCancelled, item === player.currentItem, intent == model.nativePositionIntent,
+        canResumeAfterRouteChange, player.timeControlStatus == .paused,
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .HDMI }),
+        item.status == .readyToPlay, !item.isPlaybackBufferEmpty,
+        let buffer = bufferAheadSeconds(item), buffer >= 0.5 else { return }
+      recordPlaybackEvent("native_route_pause_resume", metrics: ["buffer_ahead_seconds": buffer])
+      player.play()
+    }
+  }
+
+  var canResumeAfterRouteChange: Bool {
+    model.isUsingNativeHLS && model.nativeStartupComplete && !model.nativeNeedsRefresh
+      && didRequestPlayback && shouldPlayAltSource && !isLoading && !isOffline && errorMessage == nil
+      && !model.livePlaybackReturn.isAway && !model.playbackTelemetry.isSeekPending
+      && !isRecoveringPlayback && !isVOD && !isUsingAltSource && !vodHandoffTransitionInFlight
+      && !player.isExternalPlaybackActive && !player.isMuted
+  }
+
   func recordAudioPlaybackState(reason: String) {
     guard model.playbackTelemetry.sessionID != nil else { return }
     let session = AVAudioSession.sharedInstance()

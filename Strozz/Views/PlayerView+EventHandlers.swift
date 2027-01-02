@@ -202,6 +202,12 @@ extension PlayerView {
     .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
       .receive(on: RunLoop.main)) { notification in
       let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+      model.routeResumeTask?.cancel()
+      if (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
+        == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+        previous?.outputs.contains(where: { $0.portType == .bluetoothA2DP }) == true {
+        scheduleBluetoothDisconnectResume()
+      }
       recordPlaybackEvent("audio_route_changed", attributes: [
         "previous_audio_output_ports": previous?.outputs.map(\.portType.rawValue).joined(separator: ",") ?? "unknown",
         "audio_output_ports": AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue).joined(separator: ","),
@@ -360,6 +366,8 @@ extension PlayerView {
           "automatically_waits": player.automaticallyWaitsToMinimizeStalling])
     }
     .onDisappear {
+      model.routeResumeTask?.cancel()
+      model.qualitySwitchTask?.cancel()
       model.audioTakeoverTask?.cancel()
       model.audioTakeoverTask = nil
       cancelNativeStartup()

@@ -221,6 +221,8 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
     var prefix = Data()
     var total = 0
     var attempt = 0
+    var lookup: Task<URL?, Error>?
+    defer { lookup?.cancel() }
     while true {
       try Task.checkCancellation()
       // Freeze the comparison length, not the data: a retry can deliver new
@@ -247,9 +249,22 @@ final class NativeHLSChunkReader: NSObject, URLSessionDataDelegate, @unchecked S
       } catch let error as URLError where incrementalCMAF && error.code == .timedOut
         && attempt < 2 && prefix.count == total {
         try Task.checkCancellation()
-        if attempt == 1 {
-          guard let url = try await completedURL?() else { throw error }
-          request.url = url
+        if attempt == 0, let completedURL {
+          // Overlap a slow replay with playlist discovery, never with a second media download.
+          lookup = Task {
+            try await Task.sleep(for: .milliseconds(500))
+            return try await completedURL()
+          }
+        } else if attempt == 1 {
+          let early = try? await lookup?.value
+          try Task.checkCancellation()
+          if let early {
+            request.url = early
+          } else {
+            // The entry may still have been a prefetch at the speculative check.
+            guard let url = try await completedURL?() else { throw error }
+            request.url = url
+          }
         }
         request.timeoutInterval = 1.5
         attempt += 1

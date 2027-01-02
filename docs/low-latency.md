@@ -199,6 +199,11 @@ obsolete hardcoded key forever or interrupt video.
 
 IVS `#EXT-X-PREFETCH` and `#EXT-X-PREFETCH-DISCONTINUITY` preserve real source
 sequences, timestamps, and periods. Auto retains all advertised video qualities.
+On tvOS, switching a running native Twitch stream to Auto resolves a fresh
+master first. A fixed selection also checks its live media playlist. Keep the
+current item and preference if validation fails or the viewer changes source
+or seeks while the request is pending.
+
 Explicit Kick qualities use controlled TS-to-CMAF remuxing pinned by stable
 variant identity, not passthrough TS or a bitrate ceiling. IVS can rotate **all**
 variant URLs on consecutive requests for the same master: match stable ID or
@@ -338,8 +343,10 @@ iOS SDK. Provider availability and stream formats can change.
   Retry. A refilled-buffer same-item resume is one bounded attempt, not proof of
   recovery. An unrequested `paused` state also needs bounded recovery: player
   rate zero is not viewer intent. Preserve real pause, interruption, background,
-  seek and system PiP/AirPlay control ownership. Output disconnection is an
-  intentional privacy pause, including during pending loads; expanded-pane sleep
+  seek and system PiP/AirPlay control ownership. Mobile output disconnection is an
+  intentional privacy pause, including during pending loads. On TV, recheck a
+  Bluetooth-to-HDMI disconnect after 500 ms and resume only a buffered,
+  unintentionally paused native player with unchanged viewer intent. Expanded-pane sleep
   also owns the hidden panes' pauses. Recheck item/player/generation ownership
   after asynchronous work.
   TV foreground source resolution must also use this shared retry budget for
@@ -731,8 +738,10 @@ measurements overlap and must not be added together. Failed work is marked
 `completed=false`; unavailable CPU clocks carry error codes, not zero CPU.
 
 Controlled Auto and fixed-quality passthrough retry an incremental CMAF
-prefetch after 400 ms without data. If that replay also stalls, refresh the
-rendition playlist once (one-second idle timeout) and try only a completed
+prefetch after 400 ms without data. If the replay is still pending after 500 ms,
+start a rendition playlist lookup in parallel (one-second idle timeout).
+Only if the replay also times out, reuse that result or refresh once if it
+was unavailable. Try only a completed
 entry with the same upstream sequence, discontinuity, map and any explicit
 prefetch date. Both replays have a 1.5-second idle timeout and must match
 every byte already consumed, including bytes added by the first retry,

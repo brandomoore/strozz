@@ -383,6 +383,9 @@ extension PlayerView {
   func replacePlaybackItem(with item: AVPlayerItem?) {
     if item == nil { model.mediaServicesResetPending = false }
     if item !== player.currentItem {
+      model.routeResumeTask?.cancel()
+      model.qualitySwitchTask?.cancel()
+      model.qualitySwitchTask = nil
       model.nativeReportRefreshSeconds = nil
       model.nativeReportRefreshMaxSeconds = nil
       cancelNativeStartup()

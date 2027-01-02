@@ -61,6 +61,8 @@ final class PlayerModel {
   @ObservationIgnored var startupAudioClaimUntil: Date?
   @ObservationIgnored var startupAudioClaimUsed = false
   @ObservationIgnored var audioTakeoverTask: Task<Void, Never>?
+  @ObservationIgnored var routeResumeTask: Task<Void, Never>?
+  @ObservationIgnored var qualitySwitchTask: Task<Void, Never>?
   @ObservationIgnored var mediaServicesUnavailable = false
   @ObservationIgnored var mediaServicesResetPending = false
 

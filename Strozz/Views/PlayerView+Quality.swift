@@ -217,10 +217,47 @@ extension PlayerView {
 
   func selectQuality(at index: Int) {
     guard qualityOptions.indices.contains(index) else { return }
+    model.qualitySwitchTask?.cancel()
+    model.qualitySwitchTask = nil
+    let option = qualityOptions[index]
+    focus = .quality
+    scheduleHide()
+    if model.livePlatform == .twitch, model.isUsingNativeHLS, !isVOD, !isUsingAltSource,
+      !model.nativeNeedsRefresh, let item = player.currentItem, item.status == .readyToPlay,
+      errorMessage == nil {
+      let quality = option == LivePlaybackProfile.nativeLowLatency.pickerLabel ? "Auto" : option
+      guard quality != preferredQuality || model.decodeRecoveryQualityID != nil else { return }
+      let generation = model.nativeGeneration
+      let target = currentLiveTarget
+      let intent = model.nativePositionIntent
+      model.qualitySwitchTask = Task { @MainActor in
+        defer { if !Task.isCancelled { model.qualitySwitchTask = nil } }
+        do {
+          let fresh = try await resolvePlaybackWithTimeout()
+          try Task.checkCancellation()
+          try await PlaybackService.validateQuality(quality, in: fresh)
+          guard !Task.isCancelled, generation == model.nativeGeneration, target == currentLiveTarget,
+            item === player.currentItem, intent == model.nativePositionIntent, !isScrubbing,
+            !model.playbackTelemetry.isSeekPending, canStartPlayback, !isOffline, !isVOD,
+            !model.nativeNeedsRefresh, !isRecoveringPlayback, errorMessage == nil else { return }
+          model.qualitySwitchTask = nil
+          playback = fresh
+          commitQualitySelection(option)
+        } catch {
+          guard !Task.isCancelled else { return }
+          recordPlaybackEvent("quality_switch_failed", level: .warning,
+            attributes: PlaybackTelemetryRecorder.errorAttributes(error))
+        }
+      }
+      return
+    }
+    commitQualitySelection(option)
+  }
+
+  private func commitQualitySelection(_ option: String) {
     model.nativeRecovery = NativePlaybackRecovery()
     errorMessage = nil
     model.triedDecodeRecovery = false
-    let option = qualityOptions[index]
     let previousQuality = preferredQuality
     let previousProfile = livePlaybackProfile.rawValue
     if let profile = LivePlaybackProfile.allCases.first(where: { $0.pickerLabel == option }) {
@@ -230,6 +267,8 @@ extension PlayerView {
       if isUsingAltSource {
         didManuallySelectSource = true
         switchToTwitchSource()
+      } else if model.isUsingNativeHLS, player.currentItem != nil {
+        applyQualityPreference("Auto")
       } else {
         if let playback {
           replacePlaybackItem(with: makeItem(url: playback.master))
@@ -251,7 +290,5 @@ extension PlayerView {
         "current_profile": livePlaybackProfile.rawValue,
       ]
     )
-    focus = .quality
-    scheduleHide()
   }
 }

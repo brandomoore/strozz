@@ -146,12 +146,16 @@ final class NativeLiveCatchUpLiveTests: XCTestCase {
         if second == 60 {
           let index = try XCTUnwrap(view.qualityOptions.firstIndex(of: best.name))
           view.selectQuality(at: index)
+          await model.qualitySwitchTask?.value
           XCTAssertTrue(model.isUsingNativeHLS, "Pinning a video must not switch engines")
-          XCTAssertEqual(model.nativeHLS?.sourceURL, best.url)
+          XCTAssertEqual(view.preferredQuality, best.name)
+          XCTAssertEqual(model.nativeHLS?.sourceURL, model.playback?.url(forQuality: best.name))
         }
         if second == 120 {
           let index = try XCTUnwrap(view.qualityOptions.firstIndex(of: LivePlaybackProfile.nativeLowLatency.pickerLabel))
           view.selectQuality(at: index)
+          await model.qualitySwitchTask?.value
+          XCTAssertEqual(view.preferredQuality, "Auto")
           XCTAssertTrue(model.isUsingNativeHLS)
         }
         if second == 20 {

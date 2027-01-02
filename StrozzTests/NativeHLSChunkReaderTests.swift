@@ -417,9 +417,33 @@ final class NativeHLSChunkReaderTests: XCTestCase {
         XCTAssertEqual(probe.values.last?.counters["resumed_bytes"], 2)
       } catch NativeHLSError.transition where changed {
       }
+
       XCTAssertEqual(received, changed ? Data([1, 2]) : Data([1, 2, 3, 4]))
       XCTAssertEqual(server.requestCount, 3)
     }
+  }
+
+  func testCompletedPlaylistLookupOverlapsReplayAndRechecksAnEarlyMiss() async throws {
+    let server = try ChunkReaderServer()
+    let base = try await server.start()
+    let reader = NativeHLSChunkReader()
+    defer { reader.stop(); server.stop() }
+    let lookups = ChunkBurstProbe()
+    let transfers = TransferReportProbe()
+    let final = base.appendingPathComponent("final")
+    var received = Data()
+    let url = try await reader.readSegment(URLRequest(url: base.appendingPathComponent("twice")),
+      incrementalCMAF: true, completedURL: {
+        lookups.didDeliver()
+        if lookups.delivered == 1 {
+          XCTAssertEqual(transfers.values.count, 1)
+          return nil
+        }
+        return final
+      }, observeTransfer: { transfers.append($0) }) { bytes, _ in received.append(bytes) }
+    XCTAssertEqual(lookups.delivered, 2)
+    XCTAssertEqual(url, final)
+    XCTAssertEqual(received, Data([1, 2, 3, 4]))
   }
 
   func testOnlyCompletedSamePeriodAndMapCanReplacePrefetch() throws {

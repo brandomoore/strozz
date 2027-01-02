@@ -615,6 +615,8 @@ extension PlayerView {
   }
 
   func suspendNativePlayback(reason: String = "background") {
+    model.routeResumeTask?.cancel()
+    model.qualitySwitchTask?.cancel()
     cancelNativeStartup()
     cancelNativeCatchUp(reason: reason)
     guard model.isUsingNativeHLS else { return }

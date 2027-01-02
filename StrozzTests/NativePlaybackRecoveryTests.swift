@@ -70,6 +70,7 @@ final class NativePlaybackRecoveryTests: XCTestCase {
 final class NativeRecoveryIntegrationTests: XCTestCase {
   private func withModel(
     loadStreamStatus: @escaping @Sendable (String) async -> StreamLiveStatus = { _ in .unknown },
+    resolveLivePlayback: (@Sendable (PlatformLiveTarget) async throws -> StreamPlayback)? = nil,
     creatorSession: CreatorLiveSession? = nil,
     _ body: (PlayerModel, PlayerView) async throws -> Void
   ) async rethrows {
@@ -78,7 +79,9 @@ final class NativeRecoveryIntegrationTests: XCTestCase {
     let saved = keys.map { defaults.object(forKey: $0) }
     defaults.set("Auto", forKey: PersistenceKey.preferredQuality)
     defaults.set(LivePlaybackProfile.nativeLowLatency.rawValue, forKey: PersistenceKey.livePlaybackProfile)
-    let model = PlayerModel(loadStreamStatus: loadStreamStatus, creatorSession: creatorSession)
+    let model = PlayerModel(loadStreamStatus: loadStreamStatus,
+      resolveLivePlayback: resolveLivePlayback ?? { try await $0.resolvePlayback() },
+      creatorSession: creatorSession)
     model.activeChannel = "fixture"
     model.isUsingNativeHLS = true
     model.isUserPaused = true
@@ -658,6 +661,50 @@ final class NativeRecoveryIntegrationTests: XCTestCase {
       view.resetDiagnostics()
       XCTAssertEqual(view.preferredQuality, "Auto", "A new stream resumes the viewer's saved preference")
       XCTAssertFalse(model.triedDecodeRecovery)
+    }
+  }
+
+  func testQualitySwitchKeepsCurrentItemUntilFreshMasterSucceeds() async throws {
+    let fresh = URL(string: "https://example.invalid/new-master.m3u8")!
+    let source = StreamQuality(id: "source", name: "1080p", url: fresh.appendingPathComponent("source"),
+      isAudioOnly: false, bitrate: 8000)
+    for (rejected, stale) in [(true, false), (false, true), (false, false)] {
+      try await withModel(resolveLivePlayback: { _ in
+        if rejected { throw PlaybackError.http(403) }
+        return StreamPlayback(master: fresh, qualities: [source])
+      }) { model, view in
+        let old = model.currentSourceURL!
+        view.playback = StreamPlayback(master: old, qualities: [source])
+        view.preferredQuality = source.name
+        let item = PausedReadyNativeItem(url: old)
+        model.player.replaceCurrentItem(with: item)
+        view.selectQuality(at: 0)
+        XCTAssertTrue(item === model.player.currentItem)
+        XCTAssertEqual(view.preferredQuality, source.name)
+        if stale { model.nativePositionIntent = UUID() }
+        await model.qualitySwitchTask?.value
+        XCTAssertEqual(item === model.player.currentItem, rejected || stale)
+        XCTAssertEqual(view.preferredQuality, rejected || stale ? source.name : "Auto")
+        XCTAssertEqual(model.currentSourceURL, rejected || stale ? old : fresh)
+        XCTAssertEqual(model.player.rate, 0)
+      }
+    }
+  }
+
+  func testRouteResumeRespectsViewerAndSystemPauses() async {
+    await withModel { model, view in
+      model.nativeStartupComplete = true
+      model.isLoading = false
+      view.didRequestPlayback = true
+      model.player.isMuted = false
+      XCTAssertFalse(view.canResumeAfterRouteChange)
+      model.isUserPaused = false
+      XCTAssertTrue(view.canResumeAfterRouteChange)
+      model.audioInterrupted = true
+      XCTAssertFalse(view.canResumeAfterRouteChange)
+      model.audioInterrupted = false
+      model.isScrubbing = true
+      XCTAssertFalse(view.canResumeAfterRouteChange)
     }
   }
 
